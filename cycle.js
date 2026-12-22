@@ -116,7 +116,38 @@
     return 'none';
   }
 
-  const api = { parse, fmt, addDays, diffDays, today, stats, predict, status, dayType, sortedPeriods };
+  // 나만의 패턴: 지난 주기들에서 생리 직전(-3~-1일)·초반(0~2일)에 반복된 증상·기분 찾기
+  function patterns(periods, logs, on) {
+    const day = on || today();
+    const ps = sortedPeriods(periods).filter(p => p.start <= day);
+    const windows = { pre: [-3, -1], early: [0, 2] };
+    const out = [];
+    for (const w of Object.keys(windows)) {
+      const [a, b] = windows[w];
+      const counts = {};
+      let total = 0;
+      for (const p of ps) {
+        const days = [];
+        for (let k = a; k <= b; k++) { const d = addDays(p.start, k); if (d <= day) days.push(d); }
+        const seen = new Set();
+        let any = false;
+        for (const d of days) {
+          const L = logs[d]; if (!L) continue;
+          (L.symptoms || []).forEach(x => { seen.add(x); any = true; });
+          if (L.mood) { seen.add(L.mood); any = true; }
+        }
+        if (!any) continue; // 그 기간에 증상·기분 기록이 없던 주기는 세지 않음
+        total++;
+        seen.forEach(x => counts[x] = (counts[x] || 0) + 1);
+      }
+      for (const [item, hits] of Object.entries(counts)) {
+        if (hits >= 2 && hits / total >= 0.5) out.push({ window: w, item, hits, total });
+      }
+    }
+    return out.sort((x, y) => (y.hits / y.total) - (x.hits / x.total) || y.hits - x.hits);
+  }
+
+  const api = { patterns, parse, fmt, addDays, diffDays, today, stats, predict, status, dayType, sortedPeriods };
   if (typeof module !== 'undefined' && module.exports) module.exports = api;
   else root.Cycle = api;
 })(typeof window !== 'undefined' ? window : globalThis);

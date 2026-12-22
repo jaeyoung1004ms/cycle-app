@@ -30,10 +30,15 @@
   function blank() {
     return {
       v: 1, updatedAt: 0, periods: [], logs: {},
-      settings: { name: '', cycleLen: 28, periodLen: 5, hideMode: false, notifyDaysBefore: 2, notifyDays: [3, 0], pillMode: false, pillReminder: false, pillTime: '21:00', theme: 'white', share: { on: false, scope: 'care' } }
+      settings: { name: '', cycleLen: 28, periodLen: 5, hideMode: false, notifyDaysBefore: 2, notifyDays: [3, 0], pillMode: false, customSymptoms: [], customMoods: [], pillReminder: false, pillTime: '21:00', theme: 'white', share: { on: false, scope: 'care' } }
     };
   }
   // 가임기·배란일을 숨길지: 가림 모드 또는 피임약 모드
+  function symptomList() { return SYMPTOMS.concat((data.settings.customSymptoms || []).filter(x => !SYMPTOMS.includes(x))); }
+  function moodList() { return MOODS.concat((data.settings.customMoods || []).filter(x => !MOODS.includes(x))); }
+  function patternText(list) {
+    return list.slice(0, 3).map(p => `${esc(p.item)} (${p.total}번 중 ${p.hits}번)`).join(', ');
+  }
   function hideFertile() { return !!(data.settings.hideMode || data.settings.pillMode); }
   // 예전 설정(notifyDaysBefore 하나)을 여러 개 고르는 방식으로 옮김
   function notifyDays() {
@@ -362,6 +367,16 @@
     const C2 = 704, off = Math.round(C2 * (1 - Math.min(Math.max(frac, 0), 1)));
     const phase = s.hasData ? (data.settings.pillMode && !s.inPeriod ? '피임약 복용 중' : hide && /가임|배란/.test(s.phase) ? '—' : s.phase) : '—';
     const pillToday = !!(data.logs[t] && data.logs[t].pill);
+    // 생리 7일 전부터는 '직전 패턴', 생리 1~3일차에는 '초반 패턴'을 미리 알려준다
+    const pats = s.hasData ? C.patterns(data.periods, data.logs) : [];
+    let patCard = '';
+    if (s.hasData && !s.inPeriod && s.daysLeft >= 0 && s.daysLeft <= 7) {
+      const pre = pats.filter(p => p.window === 'pre');
+      if (pre.length) patCard = `<div class="card"><p class="sub" style="font-size:12px">나의 패턴 · 생리 직전</p><p style="margin:4px 0 0;font-size:15px;line-height:1.5">지난 기록을 보면 생리 2~3일 전에 <b>${patternText(pre)}</b>이 자주 있었어요. 미리 챙겨 두세요.</p></div>`;
+    } else if (s.hasData && s.inPeriod && s.periodDay <= 3) {
+      const early = pats.filter(p => p.window === 'early');
+      if (early.length) patCard = `<div class="card"><p class="sub" style="font-size:12px">나의 패턴 · 생리 초반</p><p style="margin:4px 0 0;font-size:15px;line-height:1.5">생리 첫 사흘 동안 <b>${patternText(early)}</b>이 자주 있었어요.</p></div>`;
+    }
     const pillCard = data.settings.pillMode ? `<div class="card between"><span style="font-size:15px">${pillToday ? '오늘 피임약 먹었어요' : '오늘 피임약 아직이에요'}</span><button class="btn ${pillToday ? 'soft' : ''} small" id="pillBtn" aria-pressed="${pillToday}">${pillToday ? '✓ 복용 완료' : '복용 체크'}</button></div>` : '';
     const btn = s.hasData && s.inPeriod && s.openPeriod
       ? `<button class="btn line" id="pe">오늘 생리 끝</button>`
@@ -392,7 +407,7 @@
         <span style="flex:1"><span style="display:block;font-size:15px;font-weight:500">오늘 컨디션 기록하기</span><span style="display:block;font-size:12px;color:var(--sub)">${data.logs[t] ? '오늘 기록이 있어요' : '증상 · 기분 · 메모'}</span></span>
         ${ARROW_R}
       </a>
-      ${pillCard}${pushHint}${iosHint}`;
+      ${patCard}${pillCard}${pushHint}${iosHint}`;
     const ps = document.getElementById('ps'); if (ps) ps.onclick = () => { startPeriod(t); render(); toast('생리 시작을 기록했어요.'); };
     const pe = document.getElementById('pe'); if (pe) pe.onclick = () => { endPeriod(t); render(); toast('생리 종료를 기록했어요.'); };
     const np = document.getElementById('np'); if (np) np.onclick = enablePush;
@@ -483,8 +498,8 @@
           ? `<button class="btn soft small" id="pend">이 날 끝</button>${data.periods.some(p => p.start === day) ? '<button class="btn danger small" id="pdel">시작 기록 삭제</button>' : ''}`
           : '<button class="btn small" id="pst">이 날 시작</button>'}</div></div>
         <div style="margin-top:12px">${chips(FLOWS, L.flow, 'flow')}</div></div>
-      <div class="card"><h2>증상 <span style="font-size:12px;font-weight:400;color:var(--sub)">여러 개 선택</span></h2>${chips(SYMPTOMS, L.symptoms, 'symptoms', true)}</div>
-      <div class="card"><h2>기분</h2>${chips(MOODS, L.mood, 'mood')}</div>
+      <div class="card"><h2>증상 <span style="font-size:12px;font-weight:400;color:var(--sub)">여러 개 선택</span></h2>${chips(symptomList(), L.symptoms, 'symptoms', true)}</div>
+      <div class="card"><h2>기분</h2>${chips(moodList(), L.mood, 'mood')}</div>
       ${hide ? '' : `<div class="card"><div class="between"><h2>성생활</h2><span class="sub" style="font-size:12px;margin-bottom:10px">가림 모드에서 숨겨져요</span></div>${chips(INTIMACY, L.sex, 'sex')}</div>`}
       <div class="card" style="display:flex;flex-direction:column;gap:12px">
         <label class="switch">피임약 복용<input type="checkbox" id="pill" ${L.pill ? 'checked' : ''}></label>
@@ -526,6 +541,14 @@
       <div class="card"><h2>최근 주기 길이</h2>
         ${recent.length ? `<div class="bars" role="img" aria-label="최근 주기 길이 ${recent.join(', ')}일">${recent.map(l => `<div class="${Math.abs(l - st.cycleLen) > 7 ? 'alt' : ''}" style="height:${Math.round(l / max * 100)}%"><span>${l}</span></div>`).join('')}</div>` : '<p class="note">생리 시작일이 2번 이상 기록되면 보여요.</p>'}
       </div>
+      <div class="card"><h2>나의 패턴</h2>${(() => {
+        const pats = C.patterns(data.periods, data.logs);
+        const pre = pats.filter(p => p.window === 'pre'), early = pats.filter(p => p.window === 'early');
+        if (!pats.length) return '<p class="note" style="margin-top:0">생리 앞뒤로 증상·기분을 2주기 이상 기록하면, 반복되는 것을 찾아 알려드려요.</p>';
+        return (pre.length ? `<p style="margin:0;font-size:14px;line-height:1.6"><b>생리 직전</b> · ${patternText(pre)}</p>` : '') +
+               (early.length ? `<p style="margin:6px 0 0;font-size:14px;line-height:1.6"><b>생리 초반</b> · ${patternText(early)}</p>` : '') +
+               '<p class="note">생리 시작 3일 전~전날, 시작일~3일차 기록에서 절반 이상 반복된 것만 보여줘요.</p>';
+      })()}</div>
       <div class="card"><h2>자주 기록한 증상</h2>
         ${top.length ? `<div class="list">${top.map(([k, v]) => `<div class="item"><span>${esc(k)}</span><span class="sub">${v}일</span></div>`).join('')}</div>` : '<p class="note">아직 기록이 없어요.</p>'}
       </div>
@@ -553,6 +576,14 @@
         <div class="row"><input type="date" id="pd" max="${C.today()}" aria-label="생리 시작일 추가"><button class="btn small" id="pa">추가</button></div>
         <div class="list" style="margin-top:8px">${ps.slice(0, 24).map((p, i) => `<div class="item" style="flex-wrap:wrap;gap:6px"><span style="flex:1 1 140px">${md(p.start)}${p.end ? ' ~ ' + md(p.end).replace(/^\d+월 /, '') : ' · 진행 중'}${p.excluded ? '<br><span class="sub" style="font-size:12px">이 주기는 통계에서 빠져 있어요</span>' : ''}</span><span class="row" style="gap:6px;flex:0 0 auto">${i > 0 ? `<button class="btn soft small" style="padding:0 12px" data-excl="${p.start}">${p.excluded ? '다시 넣기' : '통계 제외'}</button>` : ''}<button class="btn danger small" style="padding:0 12px" data-del="${p.start}">삭제</button></span></div>`).join('') || '<p class="note">기록이 없어요.</p>'}</div>
         <p class="note">기록이 빠졌거나 특별한 일로 길어진 주기는 "통계 제외"를 누르면 예측에 쓰이지 않아요.</p></div>
+
+      <div class="card"><h2>기록 항목 추가</h2>
+        <p class="note" style="margin-top:0">기본 목록에 없는 증상이나 기분을 직접 추가할 수 있어요.</p>
+        <div class="row" style="margin-top:8px"><input type="text" id="addSym" maxlength="12" placeholder="증상 (예: 허벅지 통증)" aria-label="추가할 증상"><button class="btn small" id="addSymBtn">추가</button></div>
+        ${(s.customSymptoms || []).length ? `<div class="chips" style="margin-top:8px">${s.customSymptoms.map(x => `<button type="button" class="chip" data-rmsym="${esc(x)}" aria-label="${esc(x)} 지우기">${esc(x)} ✕</button>`).join('')}</div>` : ''}
+        <div class="row" style="margin-top:12px"><input type="text" id="addMood" maxlength="12" placeholder="기분 (예: 무기력해요)" aria-label="추가할 기분"><button class="btn small" id="addMoodBtn">추가</button></div>
+        ${(s.customMoods || []).length ? `<div class="chips" style="margin-top:8px">${s.customMoods.map(x => `<button type="button" class="chip" data-rmmood="${esc(x)}" aria-label="${esc(x)} 지우기">${esc(x)} ✕</button>`).join('')}</div>` : ''}
+        <p class="note">지워도 이미 남긴 기록은 그대로 남아요.</p></div>
 
       <div class="card"><h2>알림</h2>
         ${sb && user ? `<div class="between"><span style="font-size:14px">${pushOn ? '이 폰에서 알림을 받고 있어요' : '알림이 꺼져 있어요'}</span>${pushOn ? '' : '<button class="btn soft" id="np">알림 켜기</button>'}</div>` : '<p class="note" style="margin-top:0">알림은 로그인했을 때 쓸 수 있어요. 대신 아래 캘린더 내보내기를 써 보세요.</p>'}
@@ -613,6 +644,17 @@
       i >= 0 ? cur.splice(i, 1) : cur.push(n);
       s.notifyDays = cur.sort((a, b2) => b2 - a); commit(); redraw(renderSettings);
     });
+    const addItem = (key, inputId, base) => {
+      const v = document.getElementById(inputId).value.trim().slice(0, 12);
+      if (!v) return;
+      const list = (s[key] || []).slice();
+      if (list.includes(v) || base.includes(v)) return toast('이미 있는 항목이에요.');
+      list.push(v); s[key] = list; commit(); redraw(renderSettings); toast('추가했어요. 기록 화면에서 고를 수 있어요.');
+    };
+    document.getElementById('addSymBtn').onclick = () => addItem('customSymptoms', 'addSym', SYMPTOMS);
+    document.getElementById('addMoodBtn').onclick = () => addItem('customMoods', 'addMood', MOODS);
+    document.querySelectorAll('[data-rmsym]').forEach(b => b.onclick = () => { s.customSymptoms = (s.customSymptoms || []).filter(x => x !== b.dataset.rmsym); commit(); redraw(renderSettings); });
+    document.querySelectorAll('[data-rmmood]').forEach(b => b.onclick = () => { s.customMoods = (s.customMoods || []).filter(x => x !== b.dataset.rmmood); commit(); redraw(renderSettings); });
     document.getElementById('pm2').onchange = e => { s.pillMode = e.target.checked; if (s.pillMode && !s.pillReminder && confirm('매일 복용 알림도 켤까요?')) s.pillReminder = true; commit(); redraw(renderSettings); };
     document.querySelectorAll('[data-excl]').forEach(b => b.onclick = () => {
       const p = data.periods.find(x => x.start === b.dataset.excl); if (!p) return;
