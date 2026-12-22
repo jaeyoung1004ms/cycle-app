@@ -30,7 +30,7 @@
   function blank() {
     return {
       v: 1, updatedAt: 0, periods: [], logs: {},
-      settings: { name: '', cycleLen: 28, periodLen: 5, hideMode: false, notifyDaysBefore: 2, pillReminder: false, pillTime: '21:00', theme: 'white' }
+      settings: { name: '', cycleLen: 28, periodLen: 5, hideMode: false, notifyDaysBefore: 2, pillReminder: false, pillTime: '21:00', theme: 'white', share: { on: false, scope: 'care' } }
     };
   }
   function storeKey() { return 'cycle-data-v1:' + (user ? user.id : 'local'); }
@@ -70,6 +70,51 @@
     const { error } = await sb.from('cycle_data').upsert({ user_id: user.id, payload: data, updated_at: new Date().toISOString() });
     if (error) { toast('서버 저장에 실패했어요. 다음에 다시 시도합니다.'); return; }
     await syncReminders();
+    await publishSummary();
+  }
+
+  // ---------- 가족 공유 ----------
+  // 공유를 켠 사람만, 이름과 날짜 몇 개만 서버의 공유 공간에 올린다
+  function shareCfg() { return Object.assign({ on: false, scope: 'care' }, data.settings.share || {}); }
+  function buildSummary() {
+    const cfg = shareCfg();
+    const st = C.status(data.periods, data.settings);
+    const row = { owner_id: user.id, name: data.settings.name || '', scope: cfg.scope, next_start: null, care_start: null, care_end: null, updated_at: new Date().toISOString() };
+    if (!st.hasData) return row;
+    row.next_start = st.nextStart;
+    if (cfg.scope === 'care') {
+      if (st.inPeriod) {
+        row.care_start = st.lastStart;
+        row.care_end = C.addDays(st.lastStart, st.stats.periodLen - 1);
+      } else {
+        row.care_start = C.addDays(st.nextStart, -3);
+        row.care_end = C.addDays(st.nextStart, st.stats.periodLen - 1);
+      }
+    }
+    return row;
+  }
+  async function publishSummary() {
+    if (!sb || !user || !shareCfg().on) return;
+    await sb.from('share_summaries').upsert(buildSummary());
+  }
+  async function stopSharing() {
+    await sb.from('shares').delete().eq('owner_id', user.id);
+    await sb.from('share_invites').delete().eq('owner_id', user.id);
+    await sb.from('share_summaries').delete().eq('owner_id', user.id);
+  }
+  function newCode() {
+    const abc = 'ABCDEFGHJKLMNPQRSTUVWXYZ23456789';
+    const r = crypto.getRandomValues(new Uint8Array(6));
+    return [...r].map(x => abc[x % abc.length]).join('');
+  }
+  function famKey() { return 'cycle-family:' + (user ? user.id : ''); }
+  function hasFamily() { try { return !!(user && localStorage.getItem(famKey())); } catch (e) { return false; } }
+  function setHasFamily(v) { try { v ? localStorage.setItem(famKey(), '1') : localStorage.removeItem(famKey()); } catch (e) {} updateFamilyTab(); }
+  function updateFamilyTab() { const t = document.getElementById('famTab'); if (t) t.classList.toggle('hidden', !hasFamily()); }
+  async function refreshFamilyFlag() {
+    if (!sb || !user) return;
+    const { data: rows } = await sb.from('shares').select('owner_id').eq('viewer_id', user.id).limit(1);
+    setHasFamily(!!(rows && rows.length));
   }
 
   // ---------- 알림 예약 (서버에는 시간과 일반 문구만) ----------
@@ -180,7 +225,7 @@
 
   // ---------- 화면 ----------
   function route() {
-    const h = location.hash.replace('#', '') || 'home';
+    const h = location.hash.replace('#', '') || (hasFamily() && !(data && data.periods.length) ? 'family' : 'home');
     const [name, arg] = h.split('/');
     return { name, arg };
   }
@@ -194,9 +239,10 @@
     if (data && data.settings) applyTheme(data.settings.theme || 'white');
     if (sb && !user && !localOnly) return renderLogin();
     if (getPin() && !unlocked) return renderLock();
-    if (!data.periods.length && !data.settings.setupDone) return renderSetup();
+    if (!data.periods.length && !data.settings.setupDone && !hasFamily()) return renderSetup();
+    updateFamilyTab();
     const r = route();
-    const views = { home: renderHome, calendar: renderCalendar, log: renderLog, stats: renderStats, settings: renderSettings };
+    const views = { home: renderHome, calendar: renderCalendar, log: renderLog, stats: renderStats, settings: renderSettings, family: renderFamily };
     const name = views[r.name] ? r.name : 'home';
     if (isWide()) {
       // 태블릿: 왼쪽은 항상 달력, 오른쪽은 고른 화면 (달력 탭이면 고른 날의 기록)
@@ -265,7 +311,9 @@
         <label class="f">평소 주기 (일)<input type="number" id="cl" min="15" max="60" value="${data.settings.cycleLen}"></label>
         <label class="f">평소 생리 기간 (일)<input type="number" id="pl2" min="1" max="12" value="${data.settings.periodLen}"></label>
       </div>
-      <div class="center"><button class="btn wide" id="done">시작하기</button></div>`;
+      <div class="center"><button class="btn wide" id="done">시작하기</button></div>
+      ${sb && user ? '<div class="center"><button class="btn soft" id="famOnly">가족 알림만 받을게요</button></div>' : ''}`;
+    const fo = document.getElementById('famOnly'); if (fo) fo.onclick = () => { data.settings.setupDone = true; data.settings.name = document.getElementById('nm').value.trim(); commit(); location.hash = '#family'; render(); };
     const draw = () => {
       const ps = C.sortedPeriods(data.periods).reverse();
       document.getElementById('pl').innerHTML = ps.length ? ps.map(p => `<div class="item"><span>${md(p.start)}</span><button class="btn danger small" data-del="${p.start}">삭제</button></div>`).join('') : '<p class="note">아직 없어요</p>';
@@ -509,6 +557,22 @@
         <div class="between" style="margin-top:6px"><span style="font-size:15px">PIN 잠금</span>${getPin() ? '<button class="btn danger small" id="pinoff">끄기</button>' : '<button class="btn soft small" id="pinon">설정</button>'}</div>
         <div class="row" style="margin-top:14px;flex-wrap:wrap"><button class="btn soft small" id="exp">백업 파일 받기</button><label class="btn soft small" style="display:inline-flex;align-items:center;cursor:pointer">백업 불러오기<input type="file" id="imp" accept="application/json" class="hidden"></label></div></div>
 
+      ${sb && user ? `<div class="card"><h2>가족과 공유</h2>
+        <label class="switch">내 예정일을 가족에게 알리기<input type="checkbox" id="shOn" ${shareCfg().on ? 'checked' : ''}></label>
+        ${shareCfg().on ? `
+        <div class="chips" style="margin-top:6px">
+          <button type="button" class="chip" data-scope="care" aria-pressed="${shareCfg().scope === 'care'}">배려 기간 (예정일 3일 전 ~ 끝)</button>
+          <button type="button" class="chip" data-scope="period" aria-pressed="${shareCfg().scope === 'period'}">예정일만</button>
+        </div>
+        <p class="note">가족에게는 이름과 위 날짜만 보여요. 증상·기분·성생활·메모·실제 기록은 공유되지 않아요.</p>
+        <div class="row" style="margin-top:10px"><button class="btn soft small" id="mkCode">초대 코드 만들기</button><span id="codeOut" style="font-size:22px;font-weight:700;letter-spacing:3px"></span></div>
+        <p class="note" id="codeNote"></p>
+        <div class="list" id="viewers" style="margin-top:6px"></div>` : '<p class="note">켜면 연결한 가족에게 배려 기간이나 예정일만 알림으로 가요. 기본은 꺼져 있어요.</p>'}
+      </div>
+      <div class="card"><h2>가족 알림 받기</h2>
+        <p class="note" style="margin-top:0">가족이 보여준 6자리 초대 코드를 넣으면 연결돼요.</p>
+        <div class="row" style="margin-top:8px"><input type="text" id="codeIn" maxlength="6" placeholder="ABC123" autocapitalize="characters" aria-label="초대 코드" style="text-transform:uppercase;letter-spacing:2px"><button class="btn small" id="redeem">연결</button></div>
+      </div>` : ''}
       <div class="card"><h2>계정</h2>
         <p class="sub">${sb ? (user ? esc(user.email || '로그인됨') + ' · 서버에 동기화 중' : '이 기기에만 저장 중') : '이 기기에만 저장 중 (서버 미설정)'}</p>
         <div class="row" style="margin-top:10px">${sb ? (user ? '<button class="btn danger small" id="out">로그아웃</button>' : '<button class="btn soft small" id="in">로그인하기</button>') : ''}</div></div>
@@ -550,7 +614,84 @@
       });
     };
     const out = document.getElementById('out'); if (out) out.onclick = async () => { await sb.auth.signOut(); user = null; unlocked = false; render(); };
+    bindSharing();
     const inn = document.getElementById('in'); if (inn) inn.onclick = () => { localOnly = false; render(); };
+  }
+
+  function bindSharing() {
+    if (!sb || !user) return;
+    const s = data.settings;
+    const on = document.getElementById('shOn');
+    if (on) on.onchange = async () => {
+      if (on.checked) { s.share = Object.assign(shareCfg(), { on: true }); commit(); await publishSummary(); toast('공유를 켰어요. 초대 코드를 만들어 가족에게 보여주세요.'); }
+      else { if (!confirm('공유를 끄면 연결된 가족 모두와 연결이 끊겨요. 끌까요?')) { on.checked = true; return; } s.share = Object.assign(shareCfg(), { on: false }); commit(); await stopSharing(); toast('공유를 껐어요.'); }
+      redraw(renderSettings);
+    };
+    document.querySelectorAll('[data-scope]').forEach(b => b.onclick = async () => { s.share = Object.assign(shareCfg(), { scope: b.dataset.scope }); commit(); await publishSummary(); redraw(renderSettings); });
+    const mk = document.getElementById('mkCode');
+    if (mk) mk.onclick = async () => {
+      await publishSummary();
+      await sb.from('share_invites').delete().eq('owner_id', user.id);
+      const code = newCode();
+      const { error } = await sb.from('share_invites').insert({ code, owner_id: user.id });
+      if (error) return toast('코드를 만들지 못했어요. 다시 눌러 주세요.');
+      document.getElementById('codeOut').textContent = code;
+      document.getElementById('codeNote').textContent = '24시간 동안, 한 번만 쓸 수 있어요. 가족 폰의 설정 → 가족 알림 받기에 입력하세요.';
+    };
+    const vl = document.getElementById('viewers');
+    if (vl) sb.from('shares').select('viewer_id, viewer_name, created_at').eq('owner_id', user.id).then(({ data: rows }) => {
+      vl.innerHTML = (rows || []).length ? rows.map(r => `<div class="item"><span>${esc(r.viewer_name || '가족')}님과 연결됨</span><button class="btn danger small" data-unlink="${esc(r.viewer_id)}">연결 끊기</button></div>`).join('') : '<p class="note">아직 연결된 가족이 없어요.</p>';
+      vl.querySelectorAll('[data-unlink]').forEach(b => b.onclick = async () => { await sb.from('shares').delete().eq('owner_id', user.id).eq('viewer_id', b.dataset.unlink); redraw(renderSettings); });
+    });
+    const rd = document.getElementById('redeem');
+    if (rd) rd.onclick = async () => {
+      const code = document.getElementById('codeIn').value.trim().toUpperCase();
+      if (code.length !== 6) return toast('6자리 코드를 입력해 주세요.');
+      const { data: who, error } = await sb.rpc('redeem_share_code', { p_code: code, p_name: s.name || '' });
+      if (error) return toast(/own code/.test(error.message) ? '내가 만든 코드는 쓸 수 없어요.' : '코드가 맞지 않거나 시간이 지났어요.');
+      setHasFamily(true);
+      toast((who ? who + '님과 ' : '') + '연결됐어요.');
+      location.hash = '#family';
+    };
+  }
+
+  function renderFamily() {
+    setTabs('family');
+    const pushOn = user && localStorage.getItem('cycle-push:' + user.id);
+    $out.innerHTML = `${BLOSSOM}<p class="sub" style="position:relative">연결된 가족</p><h1>가족 알림</h1>
+      <div id="famList"><p class="note">불러오는 중…</p></div>
+      ${sb && user ? (pushOn ? '<p class="note">이 폰으로 가족 알림을 받고 있어요.</p>' : '<div class="card between"><span style="font-size:14px">가족 알림을 폰으로 받기</span><button class="btn soft" id="np">알림 켜기</button></div>') : ''}
+      <p class="note">가족을 더 연결하려면 설정 → 가족 알림 받기에서 초대 코드를 입력하세요.</p>`;
+    const np = document.getElementById('np'); if (np) np.onclick = enablePush;
+    const box = $out.querySelector('#famList');
+    if (!sb || !user) { box.innerHTML = '<p class="note">로그인하면 쓸 수 있어요.</p>'; return; }
+    sb.from('share_summaries').select('owner_id, name, scope, next_start, care_start, care_end, updated_at').neq('owner_id', user.id).then(({ data: rows, error }) => {
+      if (error) { box.innerHTML = '<p class="note">불러오지 못했어요. 잠시 뒤 다시 열어 주세요.</p>'; return; }
+      setHasFamily(!!(rows && rows.length));
+      if (!rows || !rows.length) { box.innerHTML = '<div class="card"><p style="margin:0;font-size:14px">아직 연결된 가족이 없어요.</p></div>'; return; }
+      const t = C.today();
+      box.innerHTML = rows.map(r => {
+        const who = esc(r.name || '가족');
+        let big = '–', sub = '아직 예정일 정보가 없어요';
+        if (r.scope === 'care' && r.care_start) {
+          const d = C.diffDays(t, r.care_start), e = C.diffDays(t, r.care_end);
+          if (d > 0) { big = `배려 기간 D-${d}`; sub = `${md(r.care_start)} ~ ${md(r.care_end).replace(/^\d+월 /, '')}`; }
+          else if (e >= 0) { big = '지금 배려 기간이에요'; sub = `${md(r.care_end)}까지 · 따뜻하게 챙겨 주세요`; }
+          else { big = '다음 일정을 기다리는 중'; sub = '새 예측이 올라오면 바뀌어요'; }
+        } else if (r.next_start) {
+          const d = C.diffDays(t, r.next_start);
+          big = d > 0 ? `예정일 D-${d}` : d === 0 ? '오늘이 예정일이에요' : '예정일이 지났어요';
+          sub = md(r.next_start);
+        }
+        return `<div class="card"><p class="sub">${who}</p><p class="big">${big}</p><p class="sub" style="margin-top:4px">${sub}</p>
+          <div class="row" style="margin-top:10px"><button class="btn danger small" data-leave="${esc(r.owner_id)}">연결 끊기</button></div></div>`;
+      }).join('');
+      box.querySelectorAll('[data-leave]').forEach(b => b.onclick = async () => {
+        if (!confirm('이 가족의 알림을 그만 받을까요?')) return;
+        await sb.from('shares').delete().eq('owner_id', b.dataset.leave).eq('viewer_id', user.id);
+        renderFamily();
+      });
+    });
   }
 
   function download(name, text, type) {
@@ -588,11 +729,11 @@
       user = s && s.session ? s.session.user : null;
       sb.auth.onAuthStateChange(async (_e, session) => {
         const nu = session ? session.user : null;
-        if ((nu && nu.id) !== (user && user.id)) { user = nu; data = loadLocal(); if (user) await pullRemote(); render(); }
+        if ((nu && nu.id) !== (user && user.id)) { user = nu; data = loadLocal(); if (user) { await pullRemote(); await refreshFamilyFlag(); } render(); }
       });
     }
     data = loadLocal();
-    if (user) await pullRemote();
+    if (user) { await pullRemote(); await refreshFamilyFlag(); }
     render();
   }
   boot();
