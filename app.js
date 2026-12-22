@@ -13,7 +13,7 @@
   const SYMPTOMS = ['복통', '허리 통증', '두통', '여드름', '붓기', '피곤함', '가슴 통증', '소화불량', '메스꺼움', '식욕 증가', '불면', '설사·변비'];
   const MOODS = ['평온해요', '행복해요', '예민해요', '우울해요', '불안해요', '피곤해요'];
   const FLOWS = ['없음', '적음', '보통', '많음'];
-  const INTIMACY = ['없음', '피임함', '피임 안 함'];
+  const INTIMACY = ['없음', '있음', '피임함', '피임 안 함'];
 
   const sb = (CFG.supabaseUrl && CFG.supabaseAnonKey && window.supabase)
     ? window.supabase.createClient(CFG.supabaseUrl, CFG.supabaseAnonKey)
@@ -266,14 +266,14 @@
       <div class="lock">
         <h1>${esc(CFG.appName || '주기 달력')}</h1>
         <p class="sub">내 기록은 내 계정에서만 볼 수 있어요.</p>
-        <button class="btn wide" id="g">구글 계정으로 시작</button>
+        ${CFG.googleLogin ? '<button class="btn wide" id="g">구글 계정으로 시작</button>' : ''}
         <div class="card" style="width:100%;text-align:left">
           <label class="f">이메일로 로그인 링크 받기<input type="email" id="em" placeholder="name@example.com" autocomplete="email"></label>
           <button class="btn soft wide" id="ml" style="margin-top:10px">링크 보내기</button>
         </div>
         <button class="btn danger" id="lo">로그인 없이 이 기기에만 저장</button>
       </div>`;
-    document.getElementById('g').onclick = () => sb.auth.signInWithOAuth({ provider: 'google', options: { redirectTo: location.origin + location.pathname } });
+    const gb = document.getElementById('g'); if (gb) gb.onclick = () => sb.auth.signInWithOAuth({ provider: 'google', options: { redirectTo: location.origin + location.pathname } });
     document.getElementById('ml').onclick = async () => {
       const email = document.getElementById('em').value.trim();
       if (!email) return toast('이메일을 입력해 주세요.');
