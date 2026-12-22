@@ -1,0 +1,137 @@
+<!doctype html>
+<html lang="ko">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<meta name="theme-color" content="#FFFFFF" id="tc">
+<meta name="apple-mobile-web-app-capable" content="yes">
+<meta name="apple-mobile-web-app-status-bar-style" content="default">
+<meta name="apple-mobile-web-app-title" content="주기 달력">
+<meta name="robots" content="noindex">
+<title>주기 달력</title>
+<link rel="manifest" href="manifest.webmanifest">
+<link rel="icon" href="icons/icon-192.png">
+<link rel="apple-touch-icon" href="icons/icon-192.png">
+<link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Noto+Sans+KR:wght@400;500;700&family=Gowun+Batang:wght@700&display=swap">
+<style>
+/* 테마: 화이트(기본) · 블랙 · 벚꽃 — html[data-theme]로 바뀜 */
+:root,[data-theme="white"]{
+  --bg:#FFFFFF; --card:#FFFFFF; --cardLine:#E5E5E5; --ink:#111111; --sub:#666666; --line:#D9D9D9; --field:#FFFFFF;
+  --accent:#111111; --onAccent:#FFFFFF; --soft:#F2F2F2; --softText:#111111; --chipText:#333333;
+  --period:#111111; --onPeriod:#FFFFFF; --pred:#111111; --fertile:#E6E6E6; --onFertile:#111111; --ovul:#6E6E6E; --onOvul:#FFFFFF;
+  --ringTrack:#EEEEEE; --barAlt:#BDBDBD; --out:#9A9A9A; --sel:#9A9A9A; --phase:#666666; --head:'Noto Sans KR',system-ui,sans-serif;
+  --shadow:none; color-scheme:light;
+}
+[data-theme="black"]{
+  --bg:#000000; --card:#111111; --cardLine:#2A2A2A; --ink:#F5F5F5; --sub:#A3A3A3; --line:#3A3A3A; --field:#1A1A1A;
+  --accent:#F5F5F5; --onAccent:#000000; --soft:#262626; --softText:#F5F5F5; --chipText:#D4D4D4;
+  --period:#F5F5F5; --onPeriod:#000000; --pred:#F5F5F5; --fertile:#333333; --onFertile:#F5F5F5; --ovul:#A3A3A3; --onOvul:#000000;
+  --ringTrack:#262626; --barAlt:#5C5C5C; --out:#6B6B6B; --sel:#8A8A8A; --phase:#A3A3A3; --head:'Noto Sans KR',system-ui,sans-serif;
+  --shadow:none; color-scheme:dark;
+}
+[data-theme="sakura"]{
+  --bg:#FFF6F8; --card:#FFFFFF; --cardLine:transparent; --ink:#3A2630; --sub:#7A5A66; --line:#F2C9D6; --field:#FFFFFF;
+  --accent:#D9457A; --onAccent:#FFFFFF; --soft:#FCE4EC; --softText:#B0305F; --chipText:#5C4450;
+  --period:#D9457A; --onPeriod:#FFFFFF; --pred:#D9457A; --fertile:#E6E1FA; --onFertile:#4E3FA8; --ovul:#6B5BC4; --onOvul:#FFFFFF;
+  --ringTrack:#F9D9E3; --barAlt:#E6E1FA; --out:#9C8690; --sel:#3A2630; --phase:#6B5BC4; --head:'Gowun Batang',serif;
+  --shadow:0 1px 3px rgba(176,48,95,.08); color-scheme:light;
+}
+*{box-sizing:border-box}
+html,body{margin:0;background:var(--bg);color:var(--ink);font-family:'Noto Sans KR',system-ui,sans-serif;-webkit-tap-highlight-color:transparent}
+button,input,textarea,select{font-family:inherit;font-size:15px;color:inherit}
+a{color:var(--softText)}
+.app{max-width:480px;margin:0 auto;min-height:100vh;position:relative;padding:calc(env(safe-area-inset-top) + 24px) 20px calc(env(safe-area-inset-bottom) + 100px);overflow-x:hidden}
+.blossom{display:none;position:absolute;top:-40px;right:-50px;width:190px;height:190px;pointer-events:none;opacity:.8;z-index:0}
+[data-theme="sakura"] .blossom{display:block}
+.app>*:not(.blossom){position:relative;z-index:1}
+h1{font-family:var(--head);font-size:24px;letter-spacing:-0.3px;margin:4px 0 0;font-weight:700;position:relative}
+h2{font-size:15px;margin:0 0 10px;font-weight:700}
+.sub{color:var(--sub);font-size:13px;margin:0}
+.card{background:var(--card);border-radius:16px;padding:14px 16px;border:1px solid var(--cardLine);box-shadow:var(--shadow);margin-top:12px}
+.grid2{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:12px}
+.grid2 .card{margin-top:0}
+.big{font-size:18px;font-weight:700;margin:4px 0 0}
+.btn{white-space:nowrap;height:48px;padding:0 24px;border:none;border-radius:24px;background:var(--accent);color:var(--onAccent);font-size:16px;font-weight:700;cursor:pointer}
+.btn.line{background:var(--card);color:var(--softText);border:2px solid var(--accent)}
+.btn.soft{background:var(--soft);color:var(--softText);height:42px;font-size:14px;font-weight:500;padding:0 16px}
+.btn.small{height:40px;font-size:14px;padding:0 14px}
+.btn.wide{width:100%}
+.btn.danger{background:var(--card);color:var(--ink);border:1px solid var(--line);height:42px;font-size:14px;font-weight:500}
+.chips{display:flex;flex-wrap:wrap;gap:8px}
+.chip{height:40px;padding:0 14px;border-radius:20px;border:1px solid var(--line);background:var(--card);color:var(--chipText);cursor:pointer}
+.chip[aria-pressed="true"]{background:var(--accent);border-color:var(--accent);color:var(--onAccent);font-weight:500}
+.themes{display:grid;grid-template-columns:repeat(3,minmax(0,1fr));gap:8px}
+.theme{min-height:72px;border-radius:14px;border:2px solid var(--line);cursor:pointer;display:flex;flex-direction:column;align-items:center;justify-content:center;gap:6px;font-size:13px;padding:8px}
+.theme[aria-pressed="true"]{border-color:var(--ink)}
+.theme i{width:28px;height:28px;border-radius:14px;display:block}
+.ring{margin:24px auto 0;width:260px;height:260px;position:relative}
+.ring p{margin:0}
+.ring .in{position:absolute;inset:0;display:flex;flex-direction:column;align-items:center;justify-content:center;text-align:center}
+.ring .num{font-size:72px;font-weight:700;line-height:1;color:var(--softText)}
+.ring .track{fill:var(--card);stroke:var(--ringTrack)}
+.ring .fill{stroke:var(--accent)}
+.center{display:flex;justify-content:center;margin-top:18px;gap:8px;flex-wrap:wrap}
+.row{display:flex;align-items:center;gap:12px}
+.between{display:flex;align-items:center;justify-content:space-between;gap:12px}
+.linkcard{display:flex;align-items:center;gap:12px;text-decoration:none;color:var(--ink)}
+.plus{width:36px;height:36px;border-radius:18px;background:var(--soft);display:flex;align-items:center;justify-content:center;flex-shrink:0;color:var(--softText)}
+.iconbtn{width:44px;height:44px;border:none;background:transparent;border-radius:22px;display:flex;align-items:center;justify-content:center;cursor:pointer;color:var(--sub)}
+.week{display:grid;grid-template-columns:repeat(7,minmax(0,1fr));text-align:center;font-size:12px;color:var(--sub);margin-top:14px}
+.days{display:grid;grid-template-columns:repeat(7,minmax(0,1fr));row-gap:6px;justify-items:center;margin-top:8px}
+.day{width:44px;height:44px;border-radius:22px;border:none;background:transparent;color:var(--ink);font-size:15px;cursor:pointer;position:relative}
+.day.out{color:var(--out)}
+.day.period{background:var(--period);color:var(--onPeriod)}
+.day.predicted{background:var(--soft);color:var(--softText);border:1.5px dashed var(--pred)}
+.day.fertile{background:var(--fertile);color:var(--onFertile)}
+.day.ovulation{background:var(--ovul);color:var(--onOvul)}
+.day.today{font-weight:700;text-decoration:underline;text-underline-offset:4px}
+.day.sel{box-shadow:0 0 0 2px var(--bg),0 0 0 4px var(--sel)}
+.day .dot{position:absolute;bottom:4px;left:50%;width:4px;height:4px;margin-left:-2px;border-radius:2px;background:var(--softText)}
+.day.period .dot{background:var(--onPeriod)}.day.ovulation .dot{background:var(--onOvul)}
+.legend{display:flex;flex-wrap:wrap;gap:8px 14px;font-size:12px;color:var(--sub);margin-top:14px}
+.legend span{display:flex;align-items:center;gap:6px}
+.sw{width:12px;height:12px;border-radius:6px;display:inline-block}
+.sw.period{background:var(--period)}.sw.pred{background:var(--soft);border:1px dashed var(--pred)}.sw.fertile{background:var(--fertile)}.sw.ovul{background:var(--ovul)}
+label.f{display:flex;flex-direction:column;gap:4px;font-size:12px;color:var(--sub)}
+input[type=text],input[type=number],input[type=date],input[type=time],input[type=password],input[type=email],textarea,select{height:44px;border:1px solid var(--line);border-radius:12px;padding:0 12px;background:var(--field);color:var(--ink);width:100%}
+textarea{height:auto;padding:10px 12px;resize:none}
+.switch{display:flex;align-items:center;justify-content:space-between;min-height:44px;font-size:15px}
+.switch input{width:24px;height:24px;accent-color:var(--accent)}
+.bars{display:flex;align-items:flex-end;gap:6px;height:120px;margin-top:22px}
+.bars div{flex:1;background:var(--accent);border-radius:6px 6px 0 0;position:relative;min-height:4px}
+.bars div.alt{background:var(--barAlt)}
+.bars div span{position:absolute;top:-18px;left:0;right:0;text-align:center;font-size:11px;color:var(--sub)}
+.list{display:flex;flex-direction:column;gap:8px}
+.list .item{display:flex;align-items:center;justify-content:space-between;border-bottom:1px solid var(--cardLine);padding:6px 0;font-size:14px}
+.note{font-size:12px;color:var(--sub);line-height:1.6;margin:8px 0 0}
+.toast{position:fixed;left:50%;bottom:calc(env(safe-area-inset-bottom) + 100px);transform:translateX(-50%);background:var(--ink);color:var(--bg);padding:10px 18px;border-radius:20px;font-size:14px;z-index:20}
+nav.tabs{position:fixed;left:0;right:0;bottom:0;background:var(--card);border-top:1px solid var(--cardLine);display:flex;justify-content:space-around;padding:8px 0 calc(env(safe-area-inset-bottom) + 10px);z-index:10}
+[data-theme="sakura"] nav.tabs{border-top-color:#F6DDE5}
+nav.tabs a{width:64px;display:flex;flex-direction:column;align-items:center;gap:4px;text-decoration:none;color:var(--sub);font-size:11px}
+nav.tabs a[aria-current="page"]{color:var(--softText);font-weight:700}
+.lock{min-height:80vh;display:flex;flex-direction:column;align-items:center;justify-content:center;gap:16px;text-align:center}
+.pin{width:180px;text-align:center;font-size:24px;letter-spacing:8px}
+.hidden{display:none !important}
+@media (prefers-reduced-motion: reduce){*{transition:none !important;animation:none !important}}
+</style>
+<script>
+  // 화면이 그려지기 전에 저장된 테마를 먼저 적용 (깜빡임 방지)
+  try { document.documentElement.dataset.theme = localStorage.getItem('cycle-theme') || 'white'; } catch (e) {}
+</script>
+
+</head>
+<body>
+<div id="app" class="app" aria-live="polite"></div>
+<nav class="tabs hidden" id="tabs" aria-label="하단 메뉴">
+  <a href="#home" data-tab="home"><svg aria-hidden="true" viewBox="0 0 24 24" width="24" height="24" fill="none" stroke="currentColor" stroke-width="2" stroke-linejoin="round"><path d="M4 11l8-7 8 7v9H4z"/></svg>홈</a>
+  <a href="#calendar" data-tab="calendar"><svg aria-hidden="true" viewBox="0 0 24 24" width="24" height="24" fill="none" stroke="currentColor" stroke-width="2"><rect x="4" y="5" width="16" height="15" rx="2"/><path d="M4 10h16M9 3v4M15 3v4"/></svg>달력</a>
+  <a href="#log" data-tab="log"><svg aria-hidden="true" viewBox="0 0 24 24" width="24" height="24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"><path d="M5 19l4-1 10-10-3-3L6 15z"/></svg>기록</a>
+  <a href="#stats" data-tab="stats"><svg aria-hidden="true" viewBox="0 0 24 24" width="24" height="24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"><path d="M5 20V10M12 20V4M19 20v-7"/></svg>통계</a>
+  <a href="#settings" data-tab="settings"><svg aria-hidden="true" viewBox="0 0 24 24" width="24" height="24" fill="none" stroke="currentColor" stroke-width="2"><circle cx="12" cy="12" r="3"/><path d="M12 3v3M12 18v3M3 12h3M18 12h3M5.6 5.6l2.1 2.1M16.3 16.3l2.1 2.1M5.6 18.4l2.1-2.1M16.3 7.7l2.1-2.1"/></svg>설정</a>
+</nav>
+<script src="config.js"></script>
+<script src="cycle.js"></script>
+<script src="https://cdn.jsdelivr.net/npm/@supabase/supabase-js@2/dist/umd/supabase.min.js"></script>
+<script src="app.js"></script>
+</body>
+</html>

@@ -1,0 +1,8 @@
+// 서버 설정 — README의 "Supabase 연결" 단계를 마친 뒤 값을 채워 넣으세요.
+// 비워 두면 앱은 이 기기에만 저장하는 "로컬 모드"로 동작합니다.
+window.APP_CONFIG = {
+  appName: '주기 달력',
+  supabaseUrl: '',        // 예: 'https://abcdefgh.supabase.co'
+  supabaseAnonKey: '',    // Project Settings > API > anon public 키 (공개돼도 되는 키)
+  vapidPublicKey: ''      // 웹 푸시용 공개 키 (README 참고)
+};

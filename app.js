@@ -1,0 +1,574 @@
+/* 주기 달력 — 앱 화면과 저장·동기화 */
+(function () {
+  const C = window.Cycle;
+  const CFG = window.APP_CONFIG || {};
+  const $app = document.getElementById('app');
+  const $tabs = document.getElementById('tabs');
+  const DOW = ['일', '월', '화', '수', '목', '금', '토'];
+  const SYMPTOMS = ['복통', '허리 통증', '두통', '여드름', '붓기', '피곤함', '가슴 통증', '소화불량', '메스꺼움', '식욕 증가', '불면', '설사·변비'];
+  const MOODS = ['평온해요', '행복해요', '예민해요', '우울해요', '불안해요', '피곤해요'];
+  const FLOWS = ['없음', '적음', '보통', '많음'];
+  const INTIMACY = ['없음', '피임함', '피임 안 함'];
+
+  const sb = (CFG.supabaseUrl && CFG.supabaseAnonKey && window.supabase)
+    ? window.supabase.createClient(CFG.supabaseUrl, CFG.supabaseAnonKey)
+    : null;
+
+  let user = null;          // Supabase 로그인 사용자
+  let localOnly = false;    // 로그인 없이 이 기기에만 저장
+  let unlocked = false;
+  let data = null;
+  let ui = { calMonth: null, calSel: null, logDay: null };
+  let pushTimer = null;
+
+  // ---------- 저장 ----------
+  function blank() {
+    return {
+      v: 1, updatedAt: 0, periods: [], logs: {},
+      settings: { name: '', cycleLen: 28, periodLen: 5, hideMode: false, notifyDaysBefore: 2, pillReminder: false, pillTime: '21:00', theme: 'white' }
+    };
+  }
+  function storeKey() { return 'cycle-data-v1:' + (user ? user.id : 'local'); }
+  function loadLocal() {
+    try { const s = localStorage.getItem(storeKey()); if (s) return Object.assign(blank(), JSON.parse(s)); } catch (e) {}
+    return blank();
+  }
+  function saveLocal() { try { localStorage.setItem(storeKey(), JSON.stringify(data)); } catch (e) {} }
+  // PIN은 기기마다 따로 둔다 (서버로 보내지 않음)
+  function pinKey() { return 'cycle-pin:' + (user ? user.id : 'local'); }
+  function getPin() { try { return localStorage.getItem(pinKey()); } catch (e) { return null; } }
+  function setPin(h) { try { h ? localStorage.setItem(pinKey(), h) : localStorage.removeItem(pinKey()); } catch (e) {} }
+
+  function commit() {
+    data.updatedAt = Date.now();
+    saveLocal();
+    if (sb && user) {
+      clearTimeout(pushTimer);
+      pushTimer = setTimeout(pushRemote, 1200);
+    }
+  }
+
+  async function pullRemote() {
+    if (!sb || !user) return;
+    const { data: row, error } = await sb.from('cycle_data').select('payload, updated_at').eq('user_id', user.id).maybeSingle();
+    if (error) { toast('서버에서 불러오지 못했어요. 이 기기 기록으로 계속합니다.'); return; }
+    if (row && row.payload && (row.payload.updatedAt || 0) > (data.updatedAt || 0)) {
+      data = Object.assign(blank(), row.payload);
+      data.settings = Object.assign(blank().settings, data.settings);
+      saveLocal();
+    } else if (!row || (data.updatedAt || 0) > ((row.payload && row.payload.updatedAt) || 0)) {
+      await pushRemote();
+    }
+  }
+  async function pushRemote() {
+    if (!sb || !user) return;
+    const { error } = await sb.from('cycle_data').upsert({ user_id: user.id, payload: data, updated_at: new Date().toISOString() });
+    if (error) { toast('서버 저장에 실패했어요. 다음에 다시 시도합니다.'); return; }
+    await syncReminders();
+  }
+
+  // ---------- 알림 예약 (서버에는 시간과 일반 문구만) ----------
+  function at(day, hhmm) {
+    const [h, m] = (hhmm || '09:00').split(':').map(Number);
+    const d = C.parse(day); d.setHours(h, m, 0, 0); return d;
+  }
+  function buildReminders() {
+    const out = [];
+    const now = new Date();
+    const pr = C.predict(data.periods, data.settings, 2);
+    const s = data.settings;
+    for (const c of pr.cycles) {
+      if (s.notifyDaysBefore > 0) out.push({ fire_at: at(C.addDays(c.start, -s.notifyDaysBefore), '09:00'), kind: 'before', body: '며칠 뒤 일정이 있어요. 앱에서 확인해 보세요.' });
+      out.push({ fire_at: at(c.start, '09:00'), kind: 'start', body: '오늘 기록을 확인해 보세요.' });
+    }
+    if (s.pillReminder) {
+      for (let i = 0; i < 14; i++) out.push({ fire_at: at(C.addDays(C.today(), i), s.pillTime), kind: 'pill', body: '오늘 챙길 것이 있어요.' });
+    }
+    return out.filter(r => r.fire_at > now).map(r => ({ user_id: user.id, fire_at: r.fire_at.toISOString(), kind: r.kind, body: r.body }));
+  }
+  async function syncReminders() {
+    if (!sb || !user || !localStorage.getItem('cycle-push:' + user.id)) return;
+    await sb.from('reminders').delete().eq('user_id', user.id).gt('fire_at', new Date().toISOString());
+    const rows = buildReminders();
+    if (rows.length) await sb.from('reminders').insert(rows);
+  }
+  function b64ToU8(b64) {
+    const pad = '='.repeat((4 - b64.length % 4) % 4);
+    const raw = atob((b64 + pad).replace(/-/g, '+').replace(/_/g, '/'));
+    return Uint8Array.from([...raw].map(c => c.charCodeAt(0)));
+  }
+  async function enablePush() {
+    if (!sb || !user) { toast('알림은 로그인 후 쓸 수 있어요.'); return; }
+    if (!CFG.vapidPublicKey) { toast('알림 키가 아직 설정되지 않았어요 (README 참고).'); return; }
+    if (!('serviceWorker' in navigator) || !('PushManager' in window)) {
+      toast(isIOS() ? '홈 화면에 추가한 아이콘으로 열어야 알림을 켤 수 있어요.' : '이 브라우저는 알림을 지원하지 않아요.'); return;
+    }
+    const perm = await Notification.requestPermission();
+    if (perm !== 'granted') { toast('알림이 허용되지 않았어요. 폰 설정에서 바꿀 수 있어요.'); return; }
+    const reg = await navigator.serviceWorker.ready;
+    const sub = await reg.pushManager.subscribe({ userVisibleOnly: true, applicationServerKey: b64ToU8(CFG.vapidPublicKey) });
+    const json = sub.toJSON();
+    const { error } = await sb.from('push_subscriptions').upsert({ user_id: user.id, endpoint: json.endpoint, subscription: json }, { onConflict: 'endpoint' });
+    if (error) { toast('알림 등록에 실패했어요.'); return; }
+    localStorage.setItem('cycle-push:' + user.id, '1');
+    await syncReminders();
+    toast('알림을 켰어요.');
+    render();
+  }
+
+  // ---------- 도움 함수 ----------
+  function esc(s) { return String(s == null ? '' : s).replace(/[&<>"']/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c])); }
+  function md(day) { const d = C.parse(day); return `${d.getMonth() + 1}월 ${d.getDate()}일 (${DOW[d.getDay()]})`; }
+  function isIOS() { return /iphone|ipad|ipod/i.test(navigator.userAgent); }
+  function standalone() { return matchMedia('(display-mode: standalone)').matches || navigator.standalone; }
+  async function sha(s) {
+    const b = await crypto.subtle.digest('SHA-256', new TextEncoder().encode('cycle:' + s));
+    return [...new Uint8Array(b)].map(x => x.toString(16).padStart(2, '0')).join('');
+  }
+  function toast(msg) {
+    const t = document.createElement('div'); t.className = 'toast'; t.setAttribute('role', 'status'); t.textContent = msg;
+    document.body.appendChild(t); setTimeout(() => t.remove(), 2600);
+  }
+  function log(day) { return data.logs[day] || {}; }
+  function setLog(day, patch) {
+    const cur = Object.assign({}, log(day), patch);
+    const empty = !cur.flow && !(cur.symptoms && cur.symptoms.length) && !cur.mood && !cur.sex && !cur.pill && !cur.temp && !cur.weight && !cur.memo;
+    if (empty) delete data.logs[day]; else data.logs[day] = cur;
+    commit();
+  }
+  const BLOSSOM = `<svg class="blossom" aria-hidden="true" viewBox="0 0 200 200"><path d="M200 20 C150 40 120 70 90 120 M140 52 C130 30 115 22 100 20 M118 84 C140 92 160 92 178 86" stroke="#B98A93" stroke-width="3" fill="none" stroke-linecap="round"/><g fill="#F6C3D3"><circle cx="100" cy="20" r="9"/><circle cx="112" cy="28" r="9"/><circle cx="108" cy="42" r="9"/><circle cx="92" cy="42" r="9"/><circle cx="88" cy="28" r="9"/></g><circle cx="100" cy="32" r="4" fill="#E0789B"/><g fill="#F9D6E1"><circle cx="178" cy="78" r="8"/><circle cx="188" cy="86" r="8"/><circle cx="184" cy="98" r="8"/><circle cx="172" cy="98" r="8"/><circle cx="168" cy="86" r="8"/></g><circle cx="178" cy="89" r="3.5" fill="#E0789B"/></svg>`;
+  const THEMES = [
+    { id: 'white', name: '화이트', bg: '#FFFFFF', fg: '#111111' },
+    { id: 'black', name: '블랙', bg: '#000000', fg: '#F5F5F5' },
+    { id: 'sakura', name: '벚꽃', bg: '#FFF6F8', fg: '#D9457A' }
+  ];
+  function applyTheme(id) {
+    const t = THEMES.find(x => x.id === id) || THEMES[0];
+    document.documentElement.dataset.theme = t.id;
+    try { localStorage.setItem('cycle-theme', t.id); } catch (e) {}
+    const m = document.getElementById('tc'); if (m) m.setAttribute('content', t.bg);
+  }
+  const ARROW_L = '<svg aria-hidden="true" viewBox="0 0 24 24" width="22" height="22" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"><path d="M15 6l-6 6 6 6"/></svg>';
+  const ARROW_R = '<svg aria-hidden="true" viewBox="0 0 24 24" width="22" height="22" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"><path d="M9 6l6 6-6 6"/></svg>';
+
+  // ---------- 생리 시작/종료 ----------
+  function startPeriod(day) {
+    const ps = C.sortedPeriods(data.periods);
+    const st = C.stats(ps, data.settings);
+    // 이미 그 날을 포함하는 기간이 있으면 무시
+    if (ps.some(p => day >= p.start && day <= (p.end || C.addDays(p.start, st.periodLen - 1)))) { toast('이미 생리 기간으로 기록된 날이에요.'); return; }
+    // 이전 기간이 열려 있으면 예상 길이로 닫는다
+    ps.forEach(p => { if (!p.end && p.start < day) p.end = C.addDays(p.start, Math.min(st.periodLen, C.diffDays(p.start, day)) - 1); });
+    ps.push({ start: day, end: null });
+    data.periods = C.sortedPeriods(ps);
+    commit();
+  }
+  function endPeriod(day) {
+    const ps = C.sortedPeriods(data.periods);
+    const p = [...ps].reverse().find(x => x.start <= day);
+    if (!p || C.diffDays(p.start, day) > 12) { toast('가까운 생리 시작일이 없어요. 먼저 시작일을 기록해 주세요.'); return; }
+    p.end = day; data.periods = ps; commit();
+  }
+  function removePeriodAt(day) {
+    data.periods = data.periods.filter(p => p.start !== day); commit();
+  }
+
+  // ---------- 화면 ----------
+  function route() {
+    const h = location.hash.replace('#', '') || 'home';
+    const [name, arg] = h.split('/');
+    return { name, arg };
+  }
+  function setTabs(active) {
+    $tabs.classList.remove('hidden');
+    $tabs.querySelectorAll('a').forEach(a => { if (a.dataset.tab === active) a.setAttribute('aria-current', 'page'); else a.removeAttribute('aria-current'); });
+  }
+
+  function render() {
+    if (data && data.settings) applyTheme(data.settings.theme || 'white');
+    if (sb && !user && !localOnly) return renderLogin();
+    if (getPin() && !unlocked) return renderLock();
+    if (!data.periods.length && !data.settings.setupDone) return renderSetup();
+    const r = route();
+    const views = { home: renderHome, calendar: renderCalendar, log: renderLog, stats: renderStats, settings: renderSettings };
+    (views[r.name] || renderHome)(r.arg);
+    window.scrollTo(0, 0);
+  }
+
+  function renderLogin() {
+    $tabs.classList.add('hidden');
+    $app.innerHTML = `${BLOSSOM}
+      <div class="lock">
+        <h1>${esc(CFG.appName || '주기 달력')}</h1>
+        <p class="sub">내 기록은 내 계정에서만 볼 수 있어요.</p>
+        <button class="btn wide" id="g">구글 계정으로 시작</button>
+        <div class="card" style="width:100%;text-align:left">
+          <label class="f">이메일로 로그인 링크 받기<input type="email" id="em" placeholder="name@example.com" autocomplete="email"></label>
+          <button class="btn soft wide" id="ml" style="margin-top:10px">링크 보내기</button>
+        </div>
+        <button class="btn danger" id="lo">로그인 없이 이 기기에만 저장</button>
+      </div>`;
+    document.getElementById('g').onclick = () => sb.auth.signInWithOAuth({ provider: 'google', options: { redirectTo: location.origin + location.pathname } });
+    document.getElementById('ml').onclick = async () => {
+      const email = document.getElementById('em').value.trim();
+      if (!email) return toast('이메일을 입력해 주세요.');
+      const { error } = await sb.auth.signInWithOtp({ email, options: { emailRedirectTo: location.origin + location.pathname } });
+      toast(error ? '보내지 못했어요. 주소를 확인해 주세요.' : '메일함에서 로그인 링크를 눌러 주세요.');
+    };
+    document.getElementById('lo').onclick = () => { localOnly = true; data = loadLocal(); render(); };
+  }
+
+  function renderLock() {
+    $tabs.classList.add('hidden');
+    $app.innerHTML = `${BLOSSOM}<div class="lock"><h1>잠금 해제</h1><p class="sub">PIN 4~6자리를 입력하세요</p>
+      <input class="pin" type="password" inputmode="numeric" maxlength="6" id="pin" aria-label="PIN" autocomplete="off">
+      <button class="btn" id="ok">열기</button></div>`;
+    const inp = document.getElementById('pin'); inp.focus();
+    const go = async () => {
+      if ((await sha(inp.value)) === getPin()) { unlocked = true; render(); }
+      else { inp.value = ''; toast('PIN이 맞지 않아요.'); }
+    };
+    document.getElementById('ok').onclick = go;
+    inp.onkeydown = e => { if (e.key === 'Enter') go(); };
+  }
+
+  function renderSetup() {
+    $tabs.classList.add('hidden');
+    $app.innerHTML = `${BLOSSOM}
+      <p class="sub">처음 오셨네요</p><h1>몇 가지만 알려주세요</h1>
+      <div class="card"><label class="f">이름 (홈 화면 인사에 쓰여요)<input type="text" id="nm" value="${esc(data.settings.name)}"></label></div>
+      <div class="card"><h2>최근 생리 시작일</h2>
+        <p class="note" style="margin-top:0">기존 앱 달력을 보면서 최근 것부터 입력하세요. 3개 이상이면 예측이 정확해져요.</p>
+        <div class="list" id="pl"></div>
+        <div class="row" style="margin-top:10px"><input type="date" id="pd" max="${C.today()}" aria-label="생리 시작일"><button class="btn small" id="pa">추가</button></div>
+      </div>
+      <div class="card grid2" style="display:grid">
+        <label class="f">평소 주기 (일)<input type="number" id="cl" min="15" max="60" value="${data.settings.cycleLen}"></label>
+        <label class="f">평소 생리 기간 (일)<input type="number" id="pl2" min="1" max="12" value="${data.settings.periodLen}"></label>
+      </div>
+      <div class="center"><button class="btn wide" id="done">시작하기</button></div>`;
+    const draw = () => {
+      const ps = C.sortedPeriods(data.periods).reverse();
+      document.getElementById('pl').innerHTML = ps.length ? ps.map(p => `<div class="item"><span>${md(p.start)}</span><button class="btn danger small" data-del="${p.start}">삭제</button></div>`).join('') : '<p class="note">아직 없어요</p>';
+      document.querySelectorAll('[data-del]').forEach(b => b.onclick = () => { removePeriodAt(b.dataset.del); draw(); });
+    };
+    draw();
+    document.getElementById('pa').onclick = () => {
+      const v = document.getElementById('pd').value; if (!v) return;
+      if (data.periods.some(p => p.start === v)) return toast('이미 있는 날짜예요.');
+      data.periods.push({ start: v, end: C.addDays(v, (data.settings.periodLen || 5) - 1) });
+      data.periods = C.sortedPeriods(data.periods); commit(); draw();
+      document.getElementById('pd').value = '';
+    };
+    document.getElementById('done').onclick = () => {
+      data.settings.name = document.getElementById('nm').value.trim();
+      data.settings.cycleLen = Math.min(60, Math.max(15, +document.getElementById('cl').value || 28));
+      data.settings.periodLen = Math.min(12, Math.max(1, +document.getElementById('pl2').value || 5));
+      data.settings.setupDone = true; commit(); location.hash = '#home'; render();
+    };
+  }
+
+  function renderHome() {
+    setTabs('home');
+    const t = C.today();
+    const s = C.status(data.periods, data.settings);
+    const hide = data.settings.hideMode;
+    const name = data.settings.name ? `${esc(data.settings.name)}님, ` : '';
+    const hour = new Date().getHours();
+    const greet = hour < 11 ? '좋은 아침이에요' : hour < 18 ? '좋은 오후예요' : '편안한 저녁이에요';
+    let ringTop = '생리 예정까지', ringNum = '–', ringUnit = '', ringSub = '시작일을 기록해 주세요', frac = 0;
+    if (s.hasData) {
+      if (s.inPeriod) { ringTop = '생리 중'; ringNum = s.periodDay; ringUnit = '일차'; ringSub = `다음 예정 ${md(s.nextStart)}`; frac = s.periodDay / Math.max(s.stats.periodLen, 1); }
+      else if (s.late) { ringTop = '예정일보다'; ringNum = -s.daysLeft; ringUnit = '일 늦어요'; ringSub = `예정일 ${md(s.nextStart)}`; frac = 1; }
+      else { ringNum = s.daysLeft; ringUnit = '일'; ringSub = `${md(s.nextStart)} 예정${s.stats.variability ? ` · ±${s.stats.variability}일` : ''}`; frac = Math.min(1, (s.cycleDay - 1) / s.stats.cycleLen); }
+    }
+    const C2 = 704, off = Math.round(C2 * (1 - Math.min(Math.max(frac, 0), 1)));
+    const phase = s.hasData ? (hide && /가임|배란/.test(s.phase) ? '—' : s.phase) : '—';
+    const btn = s.hasData && s.inPeriod && s.openPeriod
+      ? `<button class="btn line" id="pe">오늘 생리 끝</button>`
+      : `<button class="btn" id="ps">오늘 생리 시작</button>`;
+    const pushHint = sb && user && !localStorage.getItem('cycle-push:' + user.id)
+      ? `<div class="card between"><span style="font-size:14px">예정일 알림 받기</span><button class="btn soft" id="np">알림 켜기</button></div>` : '';
+    const iosHint = isIOS() && !standalone()
+      ? `<p class="note">아이폰에서는 공유 버튼 → "홈 화면에 추가"로 설치하면 앱처럼 쓰고 알림도 받을 수 있어요.</p>` : '';
+    $app.innerHTML = `${BLOSSOM}
+      <p class="sub" style="position:relative">${md(t)}</p>
+      <h1>${name}${greet}</h1>
+      <div class="ring">
+        <svg aria-hidden="true" viewBox="0 0 260 260" width="260" height="260" style="position:absolute;inset:0">
+          <circle class="track" cx="130" cy="130" r="112" stroke-width="16"/>
+          <circle class="fill" cx="130" cy="130" r="112" fill="none" stroke-width="16" stroke-linecap="round" stroke-dasharray="${C2}" stroke-dashoffset="${off}" transform="rotate(-90 130 130)"/>
+        </svg>
+        <div class="in"><p class="sub" style="font-size:14px">${ringTop}</p>
+          <p class="num">${ringNum}<span style="font-size:22px;margin-left:4px">${ringUnit}</span></p>
+          <p class="sub" style="margin-top:6px">${ringSub}</p></div>
+      </div>
+      <div class="center">${btn}</div>
+      <div class="grid2" style="margin-top:22px">
+        <div class="card"><p class="sub" style="font-size:12px">현재 주기</p><p class="big">${s.hasData ? s.cycleDay + '일차' : '–'}</p><p style="margin:2px 0 0;font-size:12px;color:var(--phase)">${phase}</p></div>
+        <div class="card"><p class="sub" style="font-size:12px">평균 주기</p><p class="big">${s.stats.cycleLen}일</p><p class="sub" style="font-size:12px;margin-top:2px">${s.stats.cycleCount ? `최근 ${s.stats.cycleCount}주기 기준` : '입력한 기본값'}</p></div>
+      </div>
+      <a class="card linkcard" href="#log/${t}">
+        <span class="plus"><svg aria-hidden="true" viewBox="0 0 24 24" width="20" height="20" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"><path d="M12 5v14M5 12h14"/></svg></span>
+        <span style="flex:1"><span style="display:block;font-size:15px;font-weight:500">오늘 컨디션 기록하기</span><span style="display:block;font-size:12px;color:var(--sub)">${data.logs[t] ? '오늘 기록이 있어요' : '증상 · 기분 · 메모'}</span></span>
+        ${ARROW_R}
+      </a>
+      ${pushHint}${iosHint}`;
+    const ps = document.getElementById('ps'); if (ps) ps.onclick = () => { startPeriod(t); render(); toast('생리 시작을 기록했어요.'); };
+    const pe = document.getElementById('pe'); if (pe) pe.onclick = () => { endPeriod(t); render(); toast('생리 종료를 기록했어요.'); };
+    const np = document.getElementById('np'); if (np) np.onclick = enablePush;
+  }
+
+  function renderCalendar() {
+    setTabs('calendar');
+    const t = C.today();
+    if (!ui.calMonth) ui.calMonth = t.slice(0, 7);
+    if (!ui.calSel) ui.calSel = t;
+    const [y, m] = ui.calMonth.split('-').map(Number);
+    const first = new Date(y, m - 1, 1);
+    const startDay = C.addDays(C.fmt(first), -first.getDay());
+    const hide = data.settings.hideMode;
+    const cells = [];
+    for (let i = 0; i < 42; i++) {
+      const d = C.addDays(startDay, i);
+      if (i >= 35 && C.parse(d).getMonth() !== m - 1) break;
+      let type = C.dayType(data.periods, data.settings, d);
+      if (hide && (type === 'fertile' || type === 'ovulation')) type = 'none';
+      const cls = ['day', type !== 'none' ? type : '', C.parse(d).getMonth() !== m - 1 && type === 'none' ? 'out' : '', d === t ? 'today' : '', d === ui.calSel ? 'sel' : ''].join(' ');
+      cells.push(`<button type="button" class="${cls}" data-d="${d}" aria-label="${md(d)}">${C.parse(d).getDate()}${data.logs[d] ? '<i class="dot"></i>' : ''}</button>`);
+    }
+    // 선택한 날 설명
+    const sel = ui.calSel;
+    let type = C.dayType(data.periods, data.settings, sel);
+    if (hide && (type === 'fertile' || type === 'ovulation')) type = 'none';
+    const ps = C.sortedPeriods(data.periods).filter(p => p.start <= sel);
+    const last = ps[ps.length - 1];
+    const cd = last ? C.diffDays(last.start, sel) + 1 : 0;
+    const map = { period: ['생리 ' + cd + '일차', '기록된 생리 기간이에요.'], predicted: ['생리 예정', '최근 주기 평균으로 예측한 날이에요.'], ovulation: ['배란 예정일', '임신 가능성이 가장 높은 날로 예측돼요.'], fertile: ['가임기', '배란 예정일 앞뒤로 임신 가능성이 높은 기간이에요.'] };
+    const info = map[type] || (last ? ['주기 ' + cd + '일차', ''] : ['기록 없음', '']);
+    $app.innerHTML = `${BLOSSOM}
+      <div class="between" style="position:relative">
+        <button class="iconbtn" id="pm" aria-label="이전 달">${ARROW_L}</button>
+        <h1 style="margin:0">${y}년 ${m}월</h1>
+        <button class="iconbtn" id="nm" aria-label="다음 달">${ARROW_R}</button>
+      </div>
+      <div class="week"><span>일</span><span>월</span><span>화</span><span>수</span><span>목</span><span>금</span><span>토</span></div>
+      <div class="days">${cells.join('')}</div>
+      <div class="legend">
+        <span><i class="sw period"></i>생리</span>
+        <span><i class="sw pred"></i>예상 생리</span>
+        ${hide ? '' : '<span><i class="sw fertile"></i>가임기</span><span><i class="sw ovul"></i>배란 예정일</span>'}
+      </div>
+      <div class="card" style="margin-top:16px">
+        <p class="sub">${md(sel)}${sel === t ? ' · 오늘' : ''}</p>
+        <p class="big">${info[0]}</p>
+        ${info[1] ? `<p class="sub" style="margin-top:4px">${info[1]}</p>` : ''}
+        <div class="center" style="justify-content:flex-start;margin-top:12px"><a class="btn soft" style="display:inline-flex;align-items:center;text-decoration:none" href="#log/${sel}">이 날 기록하기</a></div>
+      </div>`;
+    document.getElementById('pm').onclick = () => { const d = new Date(y, m - 2, 1); ui.calMonth = C.fmt(d).slice(0, 7); render(); };
+    document.getElementById('nm').onclick = () => { const d = new Date(y, m, 1); ui.calMonth = C.fmt(d).slice(0, 7); render(); };
+    document.querySelectorAll('[data-d]').forEach(b => b.onclick = () => { ui.calSel = b.dataset.d; renderCalendar(); });
+  }
+
+  function chips(list, value, key, multi, violet) {
+    return `<div class="chips">${list.map(l => {
+      const on = multi ? (value || []).includes(l) : value === l;
+      return `<button type="button" class="chip${violet ? ' v' : ''}" aria-pressed="${on}" data-k="${key}" data-v="${esc(l)}" data-m="${multi ? 1 : 0}">${esc(l)}</button>`;
+    }).join('')}</div>`;
+  }
+
+  function renderLog(arg) {
+    setTabs('log');
+    const t = C.today();
+    const day = arg && /^\d{4}-\d{2}-\d{2}$/.test(arg) ? arg : t;
+    const L = log(day);
+    const st = C.status(data.periods, data.settings, day);
+    const hide = data.settings.hideMode;
+    const inP = C.dayType(data.periods, data.settings, day) === 'period';
+    $app.innerHTML = `
+      <div class="between">
+        <a class="iconbtn" href="#log/${C.addDays(day, -1)}" aria-label="전날">${ARROW_L}</a>
+        <div style="text-align:center">
+          <p class="sub">${st.hasData && st.cycleDay > 0 ? `주기 ${st.cycleDay}일차` : ''}${day === t ? ' · 오늘' : ''}</p>
+          <h1 style="margin:0;font-size:22px">${md(day)}</h1>
+        </div>
+        ${day < t ? `<a class="iconbtn" href="#log/${C.addDays(day, 1)}" aria-label="다음 날">${ARROW_R}</a>` : '<span style="width:44px"></span>'}
+      </div>
+      <div class="card"><div class="between"><h2 style="margin:0">생리</h2>
+        <div class="row">${inP
+          ? `<button class="btn soft small" id="pend">이 날 끝</button>${data.periods.some(p => p.start === day) ? '<button class="btn danger small" id="pdel">시작 기록 삭제</button>' : ''}`
+          : '<button class="btn small" id="pst">이 날 시작</button>'}</div></div>
+        <div style="margin-top:12px">${chips(FLOWS, L.flow, 'flow')}</div></div>
+      <div class="card"><h2>증상 <span style="font-size:12px;font-weight:400;color:var(--sub)">여러 개 선택</span></h2>${chips(SYMPTOMS, L.symptoms, 'symptoms', true)}</div>
+      <div class="card"><h2>기분</h2>${chips(MOODS, L.mood, 'mood')}</div>
+      ${hide ? '' : `<div class="card"><div class="between"><h2>성생활</h2><span class="sub" style="font-size:12px;margin-bottom:10px">가림 모드에서 숨겨져요</span></div>${chips(INTIMACY, L.sex, 'sex')}</div>`}
+      <div class="card" style="display:flex;flex-direction:column;gap:12px">
+        <label class="switch">피임약 복용<input type="checkbox" id="pill" ${L.pill ? 'checked' : ''}></label>
+        <div class="grid2">
+          <label class="f">기초체온 (°C)<input type="text" inputmode="decimal" id="temp" value="${esc(L.temp)}" placeholder="36.5"></label>
+          <label class="f">체중 (kg)<input type="text" inputmode="decimal" id="wt" value="${esc(L.weight)}" placeholder="–"></label>
+        </div>
+        <label class="f">메모<textarea rows="3" id="memo" placeholder="오늘 하루 어땠나요?">${esc(L.memo)}</textarea></label>
+      </div>
+      <p class="note" style="text-align:center">바꾸는 즉시 저장돼요</p>`;
+    document.querySelectorAll('.chip').forEach(b => b.onclick = () => {
+      const k = b.dataset.k, v = b.dataset.v, cur = log(day);
+      if (b.dataset.m === '1') {
+        const arr = (cur[k] || []).slice(); const i = arr.indexOf(v);
+        i >= 0 ? arr.splice(i, 1) : arr.push(v); setLog(day, { [k]: arr });
+      } else setLog(day, { [k]: cur[k] === v ? '' : v });
+      renderLog(day);
+    });
+    const bind = (id, k, prop) => { const el = document.getElementById(id); el.onchange = () => setLog(day, { [k]: prop ? el[prop] : el.value.trim() }); };
+    bind('pill', 'pill', 'checked'); bind('temp', 'temp'); bind('wt', 'weight'); bind('memo', 'memo');
+    const pst = document.getElementById('pst'); if (pst) pst.onclick = () => { startPeriod(day); renderLog(day); };
+    const pend = document.getElementById('pend'); if (pend) pend.onclick = () => { endPeriod(day); renderLog(day); toast('생리 종료일로 기록했어요.'); };
+    const pdel = document.getElementById('pdel'); if (pdel) pdel.onclick = () => { if (confirm('이 날의 생리 시작 기록을 지울까요?')) { removePeriodAt(day); renderLog(day); } };
+  }
+
+  function renderStats() {
+    setTabs('stats');
+    const st = C.stats(data.periods, data.settings);
+    const recent = st.history.slice(-8);
+    const max = Math.max(40, ...recent);
+    const counts = {};
+    Object.values(data.logs).forEach(l => (l.symptoms || []).forEach(s => counts[s] = (counts[s] || 0) + 1));
+    const top = Object.entries(counts).sort((a, b) => b[1] - a[1]).slice(0, 5);
+    $app.innerHTML = `${BLOSSOM}<p class="sub" style="position:relative">지금까지의 기록</p><h1>통계</h1>
+      <div class="grid2" style="margin-top:16px">
+        <div class="card"><p class="sub" style="font-size:12px">평균 주기</p><p class="big">${st.cycleLen}일</p><p class="sub" style="font-size:12px">편차 ±${st.variability}일</p></div>
+        <div class="card"><p class="sub" style="font-size:12px">평균 생리 기간</p><p class="big">${st.periodLen}일</p><p class="sub" style="font-size:12px">기록 ${data.periods.length}회</p></div>
+      </div>
+      <div class="card"><h2>최근 주기 길이</h2>
+        ${recent.length ? `<div class="bars" role="img" aria-label="최근 주기 길이 ${recent.join(', ')}일">${recent.map(l => `<div class="${Math.abs(l - st.cycleLen) > 7 ? 'alt' : ''}" style="height:${Math.round(l / max * 100)}%"><span>${l}</span></div>`).join('')}</div>` : '<p class="note">생리 시작일이 2번 이상 기록되면 보여요.</p>'}
+      </div>
+      <div class="card"><h2>자주 기록한 증상</h2>
+        ${top.length ? `<div class="list">${top.map(([k, v]) => `<div class="item"><span>${esc(k)}</span><span class="sub">${v}일</span></div>`).join('')}</div>` : '<p class="note">아직 기록이 없어요.</p>'}
+      </div>
+      ${st.irregular ? '<div class="card"><p style="margin:0;font-size:14px">최근 주기 편차가 커요. 이런 상태가 계속되면 산부인과 상담을 받아보는 게 좋아요.</p></div>' : ''}
+      <p class="note">예측은 기록된 주기의 평균으로 계산한 추정이에요. 피임 방법으로 쓰면 안 돼요.</p>`;
+  }
+
+  function renderSettings() {
+    setTabs('settings');
+    const s = data.settings;
+    const pushOn = user && localStorage.getItem('cycle-push:' + user.id);
+    const ps = C.sortedPeriods(data.periods).reverse();
+    const cur = s.theme || 'white';
+    $app.innerHTML = `${BLOSSOM}<h1>설정</h1>
+      <div class="card"><h2>테마</h2><div class="themes">${THEMES.map(t => `<button type="button" class="theme" data-theme-id="${t.id}" aria-pressed="${cur === t.id}" style="background:${t.bg};color:${t.fg}"><i style="background:${t.fg}"></i>${cur === t.id ? '✓ ' : ''}${t.name}</button>`).join('')}</div>
+        <p class="note">테마는 계정에 저장돼서 다른 폰에서 로그인해도 그대로예요.</p></div>
+      <div class="card"><label class="f">이름<input type="text" id="nm" value="${esc(s.name)}"></label>
+        <div class="grid2" style="margin-top:10px">
+          <label class="f">기본 주기 (일)<input type="number" id="cl" min="15" max="60" value="${s.cycleLen}"></label>
+          <label class="f">기본 생리 기간 (일)<input type="number" id="pl" min="1" max="12" value="${s.periodLen}"></label>
+        </div>
+        <p class="note">기록이 쌓이면 평균값이 자동으로 쓰여요.</p></div>
+
+      <div class="card"><h2>생리 기록 관리</h2>
+        <div class="row"><input type="date" id="pd" max="${C.today()}" aria-label="생리 시작일 추가"><button class="btn small" id="pa">추가</button></div>
+        <div class="list" style="margin-top:8px">${ps.slice(0, 24).map(p => `<div class="item"><span>${md(p.start)}${p.end ? ' ~ ' + md(p.end).replace(/^\d+월 /, '') : ' · 진행 중'}</span><button class="btn danger small" data-del="${p.start}">삭제</button></div>`).join('') || '<p class="note">기록이 없어요.</p>'}</div></div>
+
+      <div class="card"><h2>알림</h2>
+        ${sb && user ? `<div class="between"><span style="font-size:14px">${pushOn ? '이 폰에서 알림을 받고 있어요' : '알림이 꺼져 있어요'}</span>${pushOn ? '' : '<button class="btn soft" id="np">알림 켜기</button>'}</div>` : '<p class="note" style="margin-top:0">알림은 로그인했을 때 쓸 수 있어요. 대신 아래 캘린더 내보내기를 써 보세요.</p>'}
+        <label class="f" style="margin-top:10px">생리 예정일 며칠 전에 알릴까요
+          <select id="nb">${[0, 1, 2, 3, 5].map(n => `<option value="${n}" ${+s.notifyDaysBefore === n ? 'selected' : ''}>${n ? n + '일 전' : '알리지 않음'}</option>`).join('')}</select></label>
+        <label class="switch" style="margin-top:6px">피임약 매일 알림<input type="checkbox" id="pr" ${s.pillReminder ? 'checked' : ''}></label>
+        <label class="f">알림 시간<input type="time" id="pt" value="${esc(s.pillTime)}"></label>
+        <p class="note">잠금 화면에 내용이 드러나지 않도록 알림 문구는 "오늘 기록을 확인해 보세요"처럼 나가요.</p></div>
+
+      <div class="card"><h2>캘린더로 내보내기</h2>
+        <p class="note" style="margin-top:0">앞으로 6번의 생리 예정일을 .ics 파일로 받아 구글·삼성 캘린더에 넣을 수 있어요. 캘린더 알림이 하루 전에 울려요.</p>
+        <button class="btn soft" id="ics" style="margin-top:8px">캘린더 파일 받기</button></div>
+
+      <div class="card"><h2>개인정보</h2>
+        <label class="switch">가림 모드 <span class="sub" style="flex:1;margin-left:8px;font-size:12px">가임기·배란일·성생활 숨김</span><input type="checkbox" id="hm" ${s.hideMode ? 'checked' : ''}></label>
+        <div class="between" style="margin-top:6px"><span style="font-size:15px">PIN 잠금</span>${getPin() ? '<button class="btn danger small" id="pinoff">끄기</button>' : '<button class="btn soft small" id="pinon">설정</button>'}</div>
+        <div class="row" style="margin-top:14px;flex-wrap:wrap"><button class="btn soft small" id="exp">백업 파일 받기</button><label class="btn soft small" style="display:inline-flex;align-items:center;cursor:pointer">백업 불러오기<input type="file" id="imp" accept="application/json" class="hidden"></label></div></div>
+
+      <div class="card"><h2>계정</h2>
+        <p class="sub">${sb ? (user ? esc(user.email || '로그인됨') + ' · 서버에 동기화 중' : '이 기기에만 저장 중') : '이 기기에만 저장 중 (서버 미설정)'}</p>
+        <div class="row" style="margin-top:10px">${sb ? (user ? '<button class="btn danger small" id="out">로그아웃</button>' : '<button class="btn soft small" id="in">로그인하기</button>') : ''}</div></div>
+
+      <p class="note">이 앱의 예측은 평균값에 기반한 추정이며 의료적 판단을 대신하지 않아요. 피임 목적으로 믿고 쓰면 안 되고, 주기가 갑자기 크게 바뀌거나 통증이 심하면 병원 상담을 받아 주세요.</p>`;
+    const num = (id, lo, hi, def) => Math.min(hi, Math.max(lo, +document.getElementById(id).value || def));
+    document.querySelectorAll('[data-theme-id]').forEach(b => b.onclick = () => { s.theme = b.dataset.themeId; applyTheme(s.theme); commit(); renderSettings(); });
+    document.getElementById('nm').onchange = e => { s.name = e.target.value.trim(); commit(); };
+    document.getElementById('cl').onchange = () => { s.cycleLen = num('cl', 15, 60, 28); commit(); };
+    document.getElementById('pl').onchange = () => { s.periodLen = num('pl', 1, 12, 5); commit(); };
+    document.getElementById('pa').onclick = () => {
+      const v = document.getElementById('pd').value; if (!v) return;
+      if (data.periods.some(p => p.start === v)) return toast('이미 있는 날짜예요.');
+      data.periods.push({ start: v, end: C.addDays(v, s.periodLen - 1) }); data.periods = C.sortedPeriods(data.periods); commit(); renderSettings();
+    };
+    document.querySelectorAll('[data-del]').forEach(b => b.onclick = () => { if (confirm(md(b.dataset.del) + ' 기록을 지울까요?')) { removePeriodAt(b.dataset.del); renderSettings(); } });
+    const np = document.getElementById('np'); if (np) np.onclick = enablePush;
+    document.getElementById('nb').onchange = e => { s.notifyDaysBefore = +e.target.value; commit(); };
+    document.getElementById('pr').onchange = e => { s.pillReminder = e.target.checked; commit(); };
+    document.getElementById('pt').onchange = e => { s.pillTime = e.target.value || '21:00'; commit(); };
+    document.getElementById('hm').onchange = e => { s.hideMode = e.target.checked; commit(); };
+    document.getElementById('ics').onclick = downloadIcs;
+    const pinon = document.getElementById('pinon'); if (pinon) pinon.onclick = async () => {
+      const p = prompt('새 PIN (숫자 4~6자리)'); if (!p) return;
+      if (!/^\d{4,6}$/.test(p)) return toast('숫자 4~6자리로 입력해 주세요.');
+      if (prompt('한 번 더 입력해 주세요') !== p) return toast('두 PIN이 달라요.');
+      setPin(await sha(p)); unlocked = true; toast('PIN을 설정했어요. 이 기기에만 적용돼요.'); renderSettings();
+    };
+    const pinoff = document.getElementById('pinoff'); if (pinoff) pinoff.onclick = () => { setPin(null); toast('PIN을 껐어요.'); renderSettings(); };
+    document.getElementById('exp').onclick = () => download('cycle-backup-' + C.today() + '.json', JSON.stringify(data, null, 1), 'application/json');
+    document.getElementById('imp').onchange = e => {
+      const f = e.target.files[0]; if (!f) return;
+      f.text().then(txt => {
+        try {
+          const d = JSON.parse(txt); if (!Array.isArray(d.periods)) throw 0;
+          if (!confirm('지금 기록을 백업 파일 내용으로 바꿀까요?')) return;
+          data = Object.assign(blank(), d); data.settings = Object.assign(blank().settings, d.settings); commit(); toast('불러왔어요.'); renderSettings();
+        } catch (err) { toast('백업 파일 형식이 아니에요.'); }
+      });
+    };
+    const out = document.getElementById('out'); if (out) out.onclick = async () => { await sb.auth.signOut(); user = null; unlocked = false; render(); };
+    const inn = document.getElementById('in'); if (inn) inn.onclick = () => { localOnly = false; render(); };
+  }
+
+  function download(name, text, type) {
+    const a = document.createElement('a');
+    a.href = URL.createObjectURL(new Blob([text], { type }));
+    a.download = name; document.body.appendChild(a); a.click(); a.remove();
+    setTimeout(() => URL.revokeObjectURL(a.href), 1000);
+  }
+  function downloadIcs() {
+    const pr = C.predict(data.periods, data.settings, 6);
+    if (!pr.cycles.length) return toast('생리 시작일을 먼저 기록해 주세요.');
+    const d8 = s => s.replace(/-/g, '');
+    const stamp = new Date().toISOString().replace(/[-:]/g, '').slice(0, 15) + 'Z';
+    const ev = pr.cycles.map((c, i) => [
+      'BEGIN:VEVENT', `UID:cycle-${d8(c.start)}-${i}@cycle`, `DTSTAMP:${stamp}`,
+      `DTSTART;VALUE=DATE:${d8(c.start)}`, `DTEND;VALUE=DATE:${d8(C.addDays(c.start, 1))}`,
+      'SUMMARY:예정일', 'TRANSP:TRANSPARENT',
+      'BEGIN:VALARM', 'TRIGGER:-PT15H', 'ACTION:DISPLAY', 'DESCRIPTION:내일 예정일이에요', 'END:VALARM', 'END:VEVENT'
+    ].join('\r\n'));
+    const ics = ['BEGIN:VCALENDAR', 'VERSION:2.0', 'PRODID:-//sakura-cycle//KO', 'CALSCALE:GREGORIAN', ...ev, 'END:VCALENDAR'].join('\r\n');
+    download('cycle-' + C.today() + '.ics', ics, 'text/calendar');
+    toast('파일을 열어 캘린더에 추가하세요.');
+  }
+
+  // ---------- 시작 ----------
+  window.addEventListener('hashchange', render);
+  document.addEventListener('visibilitychange', () => { if (document.visibilityState === 'visible' && data) render(); });
+  if ('serviceWorker' in navigator) navigator.serviceWorker.register('sw.js').catch(() => {});
+
+  async function boot() {
+    if (sb) {
+      const { data: s } = await sb.auth.getSession();
+      user = s && s.session ? s.session.user : null;
+      sb.auth.onAuthStateChange(async (_e, session) => {
+        const nu = session ? session.user : null;
+        if ((nu && nu.id) !== (user && user.id)) { user = nu; data = loadLocal(); if (user) await pullRemote(); render(); }
+      });
+    }
+    data = loadLocal();
+    if (user) await pullRemote();
+    render();
+  }
+  boot();
+})();
