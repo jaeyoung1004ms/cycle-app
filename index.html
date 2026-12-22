@@ -119,6 +119,15 @@ nav.tabs a[aria-current="page"]{color:var(--softText);font-weight:700}
 .lock{min-height:80vh;display:flex;flex-direction:column;align-items:center;justify-content:center;gap:16px;text-align:center}
 .pin{width:180px;text-align:center;font-size:24px;letter-spacing:8px}
 .hidden{display:none !important}
+/* 태블릿 2단: 왼쪽 달력(고정), 오른쪽 선택 화면 */
+html.wide .app{max-width:1100px;padding-left:28px;padding-right:28px}
+html.wide .split{display:flex;gap:28px;align-items:flex-start}
+html.wide .pane{flex:1 1 0;min-width:0;position:relative}
+html.wide #paneL{flex:0 0 380px;position:sticky;top:calc(env(safe-area-inset-top) + 16px)}
+html.wide #paneR{border-left:1px solid var(--cardLine);padding-left:28px;min-height:calc(100vh / var(--z,1) - 140px)}
+html.wide #paneR .blossom{display:none}
+html.wide #paneL .card .center{display:none}
+html.wide nav.tabs a{width:96px}
 @media (prefers-reduced-motion: reduce){*{transition:none !important;animation:none !important}}
 </style>
 <script>
@@ -126,7 +135,11 @@ nav.tabs a[aria-current="page"]{color:var(--softText);font-weight:700}
   (function () {
     function fit() {
       var w = Math.min(window.innerWidth, document.documentElement.clientWidth || window.innerWidth);
-      var z = Math.max(0.85, Math.min(1.35, w / 390));
+      var h = window.innerHeight;
+      // 태블릿(폭 768px 이상, 높이 600px 이상)은 2단 화면, 배율은 1~1.2
+      var wide = w >= 768 && h >= 600;
+      document.documentElement.classList.toggle('wide', wide);
+      var z = wide ? Math.max(1, Math.min(1.2, w / 1000)) : Math.max(0.85, Math.min(1.35, w / 390));
       document.documentElement.style.setProperty('--z', z.toFixed(3));
     }
     fit(); window.addEventListener('resize', fit); window.addEventListener('orientationchange', fit);
