@@ -69,7 +69,7 @@
   async function pullRemote() {
     if (!sb || !user) return;
     const { data: row, error } = await sb.from('cycle_data').select('payload, updated_at').eq('user_id', user.id).maybeSingle();
-    if (error) { toast('서버에서 불러오지 못했어요. 이 기기 기록으로 계속합니다.'); return; }
+    if (error) { if (navigator.onLine) toast('서버에서 불러오지 못했어요. 이 기기 기록으로 계속합니다.'); return; }
     if (row && row.payload && (row.payload.updatedAt || 0) > (data.updatedAt || 0)) {
       data = Object.assign(blank(), row.payload);
       data.settings = Object.assign(blank().settings, data.settings);
@@ -80,6 +80,7 @@
   }
   async function pushRemote() {
     if (!sb || !user) return;
+    if (!navigator.onLine) return; // 오프라인: 이 폰에 저장해 두고, 다시 연결되면 올린다
     const { error } = await sb.from('cycle_data').upsert({ user_id: user.id, payload: data, updated_at: new Date().toISOString() });
     if (error) { toast('서버 저장에 실패했어요. 다음에 다시 시도합니다.'); return; }
     await syncReminders();
@@ -787,6 +788,7 @@
 
   // ---------- 시작 ----------
   window.addEventListener('hashchange', () => render());
+  window.addEventListener('online', () => { if (sb && user && data) pushRemote(); });
   let wasWide = isWide();
   window.addEventListener('resize', () => { if (isWide() !== wasWide) { wasWide = isWide(); if (data) render(true); } });
   document.addEventListener('visibilitychange', () => { if (document.visibilityState === 'visible' && data) render(); });
