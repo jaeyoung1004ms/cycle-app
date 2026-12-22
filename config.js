@@ -2,7 +2,7 @@
 // 비워 두면 앱은 이 기기에만 저장하는 "로컬 모드"로 동작합니다.
 window.APP_CONFIG = {
   appName: '주기 달력',
-  supabaseUrl: '',        // 예: 'https://abcdefgh.supabase.co'
-  supabaseAnonKey: '',    // Project Settings > API > anon public 키 (공개돼도 되는 키)
+  supabaseUrl: 'https://yqzyfesyiyqjatxmkrcm.supabase.co',        // 예: 'https://abcdefgh.supabase.co'
+  supabaseAnonKey: 'sb_publishable_juMG2x50pBAZMZC3JmX31w_tlwGU04J',    // Project Settings > API > anon public 키 (공개돼도 되는 키)
   vapidPublicKey: ''      // 웹 푸시용 공개 키 (README 참고)
 };
