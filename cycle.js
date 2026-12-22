@@ -23,6 +23,7 @@
     const defPeriod = (settings && settings.periodLen) || 5;
     const lens = [];
     for (let i = 1; i < ps.length; i++) {
+      if (ps[i - 1].excluded) continue; // 사용자가 통계에서 뺀 주기
       const l = diffDays(ps[i - 1].start, ps[i].start);
       if (l >= 15 && l <= 60) lens.push(l); // 기록 누락 등 비정상 값 제외
     }

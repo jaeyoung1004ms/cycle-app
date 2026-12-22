@@ -30,8 +30,16 @@
   function blank() {
     return {
       v: 1, updatedAt: 0, periods: [], logs: {},
-      settings: { name: '', cycleLen: 28, periodLen: 5, hideMode: false, notifyDaysBefore: 2, pillReminder: false, pillTime: '21:00', theme: 'white', share: { on: false, scope: 'care' } }
+      settings: { name: '', cycleLen: 28, periodLen: 5, hideMode: false, notifyDaysBefore: 2, notifyDays: [3, 0], pillMode: false, pillReminder: false, pillTime: '21:00', theme: 'white', share: { on: false, scope: 'care' } }
     };
+  }
+  // 가임기·배란일을 숨길지: 가림 모드 또는 피임약 모드
+  function hideFertile() { return !!(data.settings.hideMode || data.settings.pillMode); }
+  // 예전 설정(notifyDaysBefore 하나)을 여러 개 고르는 방식으로 옮김
+  function notifyDays() {
+    const s = data.settings;
+    if (Array.isArray(s.notifyDays)) return s.notifyDays;
+    return [s.notifyDaysBefore || 0, 0].filter((v, i, a) => a.indexOf(v) === i);
   }
   function storeKey() { return 'cycle-data-v1:' + (user ? user.id : 'local'); }
   function loadLocal() {
@@ -128,8 +136,10 @@
     const pr = C.predict(data.periods, data.settings, 2);
     const s = data.settings;
     for (const c of pr.cycles) {
-      if (s.notifyDaysBefore > 0) out.push({ fire_at: at(C.addDays(c.start, -s.notifyDaysBefore), '09:00'), kind: 'before', body: '며칠 뒤 일정이 있어요. 앱에서 확인해 보세요.' });
-      out.push({ fire_at: at(c.start, '09:00'), kind: 'start', body: '오늘 기록을 확인해 보세요.' });
+      for (const n of notifyDays()) {
+        if (n > 0) out.push({ fire_at: at(C.addDays(c.start, -n), '09:00'), kind: 'before' + n, body: n + '일 뒤 일정이 있어요. 앱에서 확인해 보세요.' });
+        else out.push({ fire_at: at(c.start, '09:00'), kind: 'start', body: '오늘 기록을 확인해 보세요.' });
+      }
     }
     if (s.pillReminder) {
       for (let i = 0; i < 14; i++) out.push({ fire_at: at(C.addDays(C.today(), i), s.pillTime), kind: 'pill', body: '오늘 챙길 것이 있어요.' });
@@ -339,7 +349,7 @@
     setTabs('home');
     const t = C.today();
     const s = C.status(data.periods, data.settings);
-    const hide = data.settings.hideMode;
+    const hide = hideFertile();
     const name = data.settings.name ? `${esc(data.settings.name)}님, ` : '';
     const hour = new Date().getHours();
     const greet = hour < 11 ? '좋은 아침이에요' : hour < 18 ? '좋은 오후예요' : '편안한 저녁이에요';
@@ -350,7 +360,9 @@
       else { ringNum = s.daysLeft; ringUnit = '일'; ringSub = `${md(s.nextStart)} 예정${s.stats.variability ? ` · ±${s.stats.variability}일` : ''}`; frac = Math.min(1, (s.cycleDay - 1) / s.stats.cycleLen); }
     }
     const C2 = 704, off = Math.round(C2 * (1 - Math.min(Math.max(frac, 0), 1)));
-    const phase = s.hasData ? (hide && /가임|배란/.test(s.phase) ? '—' : s.phase) : '—';
+    const phase = s.hasData ? (data.settings.pillMode && !s.inPeriod ? '피임약 복용 중' : hide && /가임|배란/.test(s.phase) ? '—' : s.phase) : '—';
+    const pillToday = !!(data.logs[t] && data.logs[t].pill);
+    const pillCard = data.settings.pillMode ? `<div class="card between"><span style="font-size:15px">${pillToday ? '오늘 피임약 먹었어요' : '오늘 피임약 아직이에요'}</span><button class="btn ${pillToday ? 'soft' : ''} small" id="pillBtn" aria-pressed="${pillToday}">${pillToday ? '✓ 복용 완료' : '복용 체크'}</button></div>` : '';
     const btn = s.hasData && s.inPeriod && s.openPeriod
       ? `<button class="btn line" id="pe">오늘 생리 끝</button>`
       : `<button class="btn" id="ps">오늘 생리 시작</button>`;
@@ -380,10 +392,11 @@
         <span style="flex:1"><span style="display:block;font-size:15px;font-weight:500">오늘 컨디션 기록하기</span><span style="display:block;font-size:12px;color:var(--sub)">${data.logs[t] ? '오늘 기록이 있어요' : '증상 · 기분 · 메모'}</span></span>
         ${ARROW_R}
       </a>
-      ${pushHint}${iosHint}`;
+      ${pillCard}${pushHint}${iosHint}`;
     const ps = document.getElementById('ps'); if (ps) ps.onclick = () => { startPeriod(t); render(); toast('생리 시작을 기록했어요.'); };
     const pe = document.getElementById('pe'); if (pe) pe.onclick = () => { endPeriod(t); render(); toast('생리 종료를 기록했어요.'); };
     const np = document.getElementById('np'); if (np) np.onclick = enablePush;
+    const pb = document.getElementById('pillBtn'); if (pb) pb.onclick = () => { setLog(t, { pill: !pillToday }); redraw(renderHome); };
   }
 
   function renderCalendar() {
@@ -394,7 +407,7 @@
     const [y, m] = ui.calMonth.split('-').map(Number);
     const first = new Date(y, m - 1, 1);
     const startDay = C.addDays(C.fmt(first), -first.getDay());
-    const hide = data.settings.hideMode;
+    const hide = hideFertile();
     const cells = [];
     for (let i = 0; i < 42; i++) {
       const d = C.addDays(startDay, i);
@@ -538,15 +551,20 @@
 
       <div class="card"><h2>생리 기록 관리</h2>
         <div class="row"><input type="date" id="pd" max="${C.today()}" aria-label="생리 시작일 추가"><button class="btn small" id="pa">추가</button></div>
-        <div class="list" style="margin-top:8px">${ps.slice(0, 24).map(p => `<div class="item"><span>${md(p.start)}${p.end ? ' ~ ' + md(p.end).replace(/^\d+월 /, '') : ' · 진행 중'}</span><button class="btn danger small" data-del="${p.start}">삭제</button></div>`).join('') || '<p class="note">기록이 없어요.</p>'}</div></div>
+        <div class="list" style="margin-top:8px">${ps.slice(0, 24).map((p, i) => `<div class="item" style="flex-wrap:wrap;gap:6px"><span style="flex:1 1 140px">${md(p.start)}${p.end ? ' ~ ' + md(p.end).replace(/^\d+월 /, '') : ' · 진행 중'}${p.excluded ? '<br><span class="sub" style="font-size:12px">이 주기는 통계에서 빠져 있어요</span>' : ''}</span><span class="row" style="gap:6px;flex:0 0 auto">${i > 0 ? `<button class="btn soft small" style="padding:0 12px" data-excl="${p.start}">${p.excluded ? '다시 넣기' : '통계 제외'}</button>` : ''}<button class="btn danger small" style="padding:0 12px" data-del="${p.start}">삭제</button></span></div>`).join('') || '<p class="note">기록이 없어요.</p>'}</div>
+        <p class="note">기록이 빠졌거나 특별한 일로 길어진 주기는 "통계 제외"를 누르면 예측에 쓰이지 않아요.</p></div>
 
       <div class="card"><h2>알림</h2>
         ${sb && user ? `<div class="between"><span style="font-size:14px">${pushOn ? '이 폰에서 알림을 받고 있어요' : '알림이 꺼져 있어요'}</span>${pushOn ? '' : '<button class="btn soft" id="np">알림 켜기</button>'}</div>` : '<p class="note" style="margin-top:0">알림은 로그인했을 때 쓸 수 있어요. 대신 아래 캘린더 내보내기를 써 보세요.</p>'}
-        <label class="f" style="margin-top:10px">생리 예정일 며칠 전에 알릴까요
-          <select id="nb">${[0, 1, 2, 3, 5].map(n => `<option value="${n}" ${+s.notifyDaysBefore === n ? 'selected' : ''}>${n ? n + '일 전' : '알리지 않음'}</option>`).join('')}</select></label>
-        <label class="switch" style="margin-top:6px">피임약 매일 알림<input type="checkbox" id="pr" ${s.pillReminder ? 'checked' : ''}></label>
-        <label class="f">알림 시간<input type="time" id="pt" value="${esc(s.pillTime)}"></label>
-        <p class="note">잠금 화면에 내용이 드러나지 않도록 알림 문구는 "오늘 기록을 확인해 보세요"처럼 나가요.</p></div>
+        <p class="sub" style="margin-top:12px;font-size:12px">생리 예정일 알림 (여러 개 고를 수 있어요)</p>
+        <div class="chips" style="margin-top:6px">${[7, 3, 2, 1, 0].map(n => `<button type="button" class="chip" data-nd="${n}" aria-pressed="${notifyDays().includes(n)}">${n ? n + '일 전' : '당일'}</button>`).join('')}</div>
+        <p class="note">오전 9시에 와요. 잠금 화면에 내용이 드러나지 않도록 "3일 뒤 일정이 있어요"처럼 나가요.</p></div>
+
+      <div class="card"><h2>피임약</h2>
+        <label class="switch">피임약 복용 중<input type="checkbox" id="pm2" ${s.pillMode ? 'checked' : ''}></label>
+        <p class="note" style="margin-top:0">켜면 홈에 매일 복용 체크가 생기고, 가임기·배란일 표시를 숨겨요. 피임약은 배란을 억제해서 배란 예측이 맞지 않기 때문이에요.</p>
+        <label class="switch" style="margin-top:6px">매일 복용 알림<input type="checkbox" id="pr" ${s.pillReminder ? 'checked' : ''}></label>
+        <label class="f">알림 시간<input type="time" id="pt" value="${esc(s.pillTime)}"></label></div>
 
       <div class="card"><h2>캘린더로 내보내기</h2>
         <p class="note" style="margin-top:0">앞으로 6번의 생리 예정일을 .ics 파일로 받아 구글·삼성 캘린더에 넣을 수 있어요. 캘린더 알림이 하루 전에 울려요.</p>
@@ -590,7 +608,16 @@
     };
     document.querySelectorAll('[data-del]').forEach(b => b.onclick = () => { if (confirm(md(b.dataset.del) + ' 기록을 지울까요?')) { removePeriodAt(b.dataset.del); redraw(renderSettings); } });
     const np = document.getElementById('np'); if (np) np.onclick = enablePush;
-    document.getElementById('nb').onchange = e => { s.notifyDaysBefore = +e.target.value; commit(); };
+    document.querySelectorAll('[data-nd]').forEach(b => b.onclick = () => {
+      const n = +b.dataset.nd, cur = notifyDays().slice(), i = cur.indexOf(n);
+      i >= 0 ? cur.splice(i, 1) : cur.push(n);
+      s.notifyDays = cur.sort((a, b2) => b2 - a); commit(); redraw(renderSettings);
+    });
+    document.getElementById('pm2').onchange = e => { s.pillMode = e.target.checked; if (s.pillMode && !s.pillReminder && confirm('매일 복용 알림도 켤까요?')) s.pillReminder = true; commit(); redraw(renderSettings); };
+    document.querySelectorAll('[data-excl]').forEach(b => b.onclick = () => {
+      const p = data.periods.find(x => x.start === b.dataset.excl); if (!p) return;
+      p.excluded = !p.excluded; commit(); redraw(renderSettings); toast(p.excluded ? '이 주기를 통계에서 뺐어요.' : '이 주기를 통계에 다시 넣었어요.');
+    });
     document.getElementById('pr').onchange = e => { s.pillReminder = e.target.checked; commit(); };
     document.getElementById('pt').onchange = e => { s.pillTime = e.target.value || '21:00'; commit(); };
     document.getElementById('hm').onchange = e => { s.hideMode = e.target.checked; commit(); };
