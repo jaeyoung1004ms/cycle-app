@@ -2,7 +2,7 @@
 <html lang="ko">
 <head>
 <meta charset="utf-8">
-<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<meta name="viewport" content="width=device-width, initial-scale=1, minimum-scale=1, maximum-scale=1, user-scalable=no, viewport-fit=cover">
 <meta name="theme-color" content="#FFFFFF" id="tc">
 <meta name="apple-mobile-web-app-capable" content="yes">
 <meta name="apple-mobile-web-app-status-bar-style" content="default">
@@ -37,10 +37,17 @@
   --shadow:0 1px 3px rgba(176,48,95,.08); color-scheme:light;
 }
 *{box-sizing:border-box}
+/* 앱처럼: 확대·축소, 더블탭 확대, 길게 눌러 선택, 당겨서 튕김 막기 */
+html{-webkit-text-size-adjust:100%;text-size-adjust:100%;touch-action:manipulation}
+body{overscroll-behavior:none;-webkit-user-select:none;user-select:none;-webkit-touch-callout:none}
+input,textarea{-webkit-user-select:text;user-select:text}
+/* 화면 폭에 맞춰 자동 크기 (390px 기준, JS가 --z 계산) */
+.app,nav.tabs{zoom:var(--z,1)}
 html,body{margin:0;background:var(--bg);color:var(--ink);font-family:'Noto Sans KR',system-ui,sans-serif;-webkit-tap-highlight-color:transparent}
 button,input,textarea,select{font-family:inherit;font-size:15px;color:inherit}
+input,textarea,select{font-size:16px !important}
 a{color:var(--softText)}
-.app{max-width:480px;margin:0 auto;min-height:100vh;position:relative;padding:calc(env(safe-area-inset-top) + 24px) 20px calc(env(safe-area-inset-bottom) + 100px);overflow-x:hidden}
+.app{max-width:480px;margin:0 auto;min-height:calc(100vh / var(--z,1));position:relative;padding:calc(env(safe-area-inset-top) + 24px) 20px calc(env(safe-area-inset-bottom) + 100px);overflow-x:hidden}
 .blossom{display:none;position:absolute;top:-40px;right:-50px;width:190px;height:190px;pointer-events:none;opacity:.8;z-index:0}
 [data-theme="sakura"] .blossom{display:block}
 .app>*:not(.blossom){position:relative;z-index:1}
@@ -115,6 +122,18 @@ nav.tabs a[aria-current="page"]{color:var(--softText);font-weight:700}
 @media (prefers-reduced-motion: reduce){*{transition:none !important;animation:none !important}}
 </style>
 <script>
+  // 화면 폭에 맞춘 배율: 390px 폰 = 1, 작은 폰은 조금 작게, 큰 폰·태블릿은 크게(최대 1.35)
+  (function () {
+    function fit() {
+      var w = Math.min(window.innerWidth, document.documentElement.clientWidth || window.innerWidth);
+      var z = Math.max(0.85, Math.min(1.35, w / 390));
+      document.documentElement.style.setProperty('--z', z.toFixed(3));
+    }
+    fit(); window.addEventListener('resize', fit); window.addEventListener('orientationchange', fit);
+    // iOS 사파리는 user-scalable=no를 무시하므로 핀치 확대를 직접 막는다 (더블탭은 touch-action으로 막음)
+    document.addEventListener('gesturestart', function (e) { e.preventDefault(); });
+    document.addEventListener('touchmove', function (e) { if (e.touches && e.touches.length > 1) e.preventDefault(); }, { passive: false });
+  })();
   // 화면이 그려지기 전에 저장된 테마를 먼저 적용 (깜빡임 방지)
   try { document.documentElement.dataset.theme = localStorage.getItem('cycle-theme') || 'white'; } catch (e) {}
 </script>
