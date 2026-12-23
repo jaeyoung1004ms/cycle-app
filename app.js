@@ -47,16 +47,42 @@
     if (isHusband()) return v === 'calendar' ? 'calendar' : 'care';
     return v === 'calendar' ? 'calendar' : 'home';
   }
-  // 남편 모드 기본 챙기기 목록: offset = 생리 예정일 며칠 전 (음수는 생리 시작 후 며칠째)
-  const DEFAULT_CARE = [
-    { id: 'pain', title: '평소 먹는 생리통 약이 집에 있는지 확인하기', offset: 5, notify: true },
-    { id: 'pad', title: '생리대·위생용품 남은 양 확인하기', offset: 5, notify: true },
-    { id: 'warm', title: '찜질팩·전기 온열매트(온돌) 꺼내서 준비하기', offset: 2, notify: true },
-    { id: 'snack', title: '좋아하는 간식이나 따뜻한 차 사 두기', offset: 2, notify: false },
-    { id: 'plan', title: '이번 주말 일정은 무리하지 않게 잡기', offset: 3, notify: false },
-    { id: 'chores', title: '무거운 집안일·장보기 대신 맡기', offset: 0, notify: true },
-    { id: 'ask', title: '"오늘 몸은 좀 어때?" 먼저 물어보기', offset: -1, notify: true }
+  // 남편 모드 챙기기: offset = 생리 예정일 며칠 전 (0 = 예정일, 음수 = 생리 시작 후, -1이면 2일째)
+  // 참고: ACOG, NHS, Mayo Clinic, 질병관리청 국가건강정보포털 (일반 정보, 진료를 대신하지 않음)
+  const CARE_PHASES = { pms: '생리 전 (배려 기간)', period_early: '생리 1~2일째', period_late: '생리 3일째~끝', after: '생리 끝난 뒤' };
+  const CARE_LIB = [
+    { id: 'pms_schedule', phase: 'pms', offset: 7, cat: '일정', notify: true, def: true, title: '다음 주 저녁 약속 가볍게 비워두기', detail: '피곤하고 예민해지기 쉬운 때예요. 회식·모임을 줄이고 일찍 들어가 주세요.' },
+    { id: 'pms_pad', phase: 'pms', offset: 6, cat: '준비물', notify: true, def: true, title: '생리대·팬티라이너 남은 양 확인하기', detail: '평소 쓰는 브랜드와 크기(중형·대형·오버나이트)를 알아두고 미리 채워 두세요.' },
+    { id: 'pms_painkiller', phase: 'pms', offset: 5, cat: '준비물', notify: true, def: true, title: '평소 먹는 진통제가 집에 있는지 확인', detail: '남은 양과 유통기한만 살펴보고, 떨어졌으면 아내에게 물어보고 사 두세요.' },
+    { id: 'pms_salty', phase: 'pms', offset: 5, cat: '건강', notify: false, title: '저녁 메뉴는 짜지 않고 담백하게', detail: '짠 음식은 붓기를 더할 수 있어요. 담백한 메뉴를 먼저 제안해 보세요.' },
+    { id: 'pms_snack', phase: 'pms', offset: 4, cat: '준비물', notify: false, def: true, title: '좋아하는 간식 슬쩍 사 오기', detail: '생리 전엔 단 게 당길 수 있어요. 좋아하는 간식이나 따뜻한 차를 식탁에 두세요.' },
+    { id: 'pms_empathy', phase: 'pms', offset: 3, cat: '대화', notify: true, def: true, title: '해결책보다 공감 먼저', detail: '"그랬구나, 많이 속상했겠다" 한마디가 조언보다 큰 위로가 돼요.' },
+    { id: 'pms_walk', phase: 'pms', offset: 2, cat: '건강', notify: false, title: '저녁 먹고 15분 산책 제안하기', detail: '가벼운 걷기는 붓기와 처지는 기분에 도움이 돼요. 싫다고 하면 바로 쉬게 해 주세요.' },
+    { id: 'pms_warm', phase: 'pms', offset: 1, cat: '준비물', notify: true, def: true, title: '찜질팩·전기장판·온수매트 꺼내 두기', detail: '곧 시작될 수 있어요. 바로 쓸 수 있게 꺼내 두고, 깨끗한 수건도 곁에 두세요.' },
+    { id: 'early_heat', phase: 'period_early', offset: 0, cat: '준비물', notify: true, def: true, title: '찜질팩·핫팩 건네주기', detail: '아랫배와 허리를 따뜻하게 하면 통증이 덜해요. 너무 뜨겁지 않게, 맨살에 오래 대지 않게 해 주세요.' },
+    { id: 'early_dishes', phase: 'period_early', offset: 0, cat: '집안일', notify: true, def: true, title: '설거지·음식물 쓰레기 맡기', detail: '가장 아픈 날이에요. 서서 하는 일, 냄새나는 집안일은 맡아 주세요.' },
+    { id: 'early_tea', phase: 'period_early', offset: 0, cat: '준비물', notify: false, title: '카페인 없는 따뜻한 차 타 주기', detail: '생강차·유자차·캐모마일처럼 따뜻한 음료를 곁에 가져다주세요.' },
+    { id: 'early_dinner', phase: 'period_early', offset: 0, cat: '집안일', notify: false, def: true, title: '저녁은 배달·포장으로 해결', detail: '먹고 싶은 걸 먼저 물어보고, 따뜻한 국물이나 죽처럼 부담 없는 걸 골라요.' },
+    { id: 'early_massage', phase: 'period_early', offset: -1, cat: '건강', notify: false, def: true, title: '허리·종아리 살살 주물러 주기', detail: '세게 누르지 말고, 따뜻한 손으로 쓰다듬듯 10분 정도면 충분해요.' },
+    { id: 'early_laundry', phase: 'period_early', offset: -1, cat: '집안일', notify: false, title: '빨래·분리수거·청소기 돌리기', detail: '몸을 숙이거나 무거운 걸 드는 일은 남편 몫으로 해 주세요.' },
+    { id: 'early_sleep', phase: 'period_early', offset: -1, cat: '일정', notify: false, title: '아침에 조금 더 자게 두기', detail: '조용히 먼저 일어나 집을 챙기고, 피곤하면 낮잠도 푹 자게 해 주세요.' },
+    { id: 'early_rest_words', phase: 'period_early', offset: -1, cat: '대화', notify: true, def: true, title: '"집안일은 신경 쓰지 말고 쉬어" 말하기', detail: '미안해하지 않게 먼저 말해 주세요.' },
+    { id: 'early_no_blame', phase: 'period_early', offset: -1, cat: '대화', notify: false, title: '"그날이라 예민하네"는 하지 않기', detail: '기분을 호르몬 탓으로 돌리면 더 속상해요. 있는 그대로 받아 주세요.' },
+    { id: 'early_water', phase: 'period_early', offset: -1, cat: '준비물', notify: false, title: '머리맡에 물병 두기', detail: '자주 일어나지 않아도 물을 마실 수 있게 챙겨 주세요.' },
+    { id: 'late_iron', phase: 'period_late', offset: -2, cat: '건강', notify: false, def: true, title: '철분 많은 저녁 메뉴 챙기기', detail: '소고기·달걀·시금치·콩 요리처럼 철분 있는 음식을 식사에 넣어 보세요.' },
+    { id: 'late_bathroom', phase: 'period_late', offset: -2, cat: '집안일', notify: false, title: '화장실 휴지통 비우고 환기하기', detail: '말없이 비워 두면 그걸로 충분해요.' },
+    { id: 'late_sheets', phase: 'period_late', offset: -3, cat: '집안일', notify: false, title: '묻은 침구가 있으면 먼저 빨기', detail: '핏자국은 찬물로 애벌빨래하면 잘 빠져요. 아무 일 아닌 듯 넘어가 주세요.' },
+    { id: 'late_ask', phase: 'period_late', offset: -3, cat: '대화', notify: false, def: true, title: '"오늘은 어제보다 좀 괜찮아?" 묻기', detail: '통증은 줄어도 피로는 남아 있을 수 있어요.' },
+    { id: 'late_stretch', phase: 'period_late', offset: -4, cat: '건강', notify: false, title: '가벼운 스트레칭 같이 하기', detail: '어깨와 골반을 천천히 풀어 주면 찌뿌둥함이 덜해요.' },
+    { id: 'after_thanks', phase: 'after', offset: -6, cat: '대화', notify: false, title: '"이번 주도 고생 많았어" 말하기', detail: '지나간 며칠을 알아봐 주는 한마디예요.' },
+    { id: 'after_date', phase: 'after', offset: -7, cat: '일정', notify: true, def: true, title: '주말 외식·나들이 제안하기', detail: '생리가 끝나면 컨디션이 나아지는 사람이 많아요. 그래도 먼저 컨디션을 물어보세요.' },
+    { id: 'after_active', phase: 'after', offset: -9, cat: '건강', notify: false, title: '함께 운동하거나 취미 즐기기', detail: '몸이 가벼워진 때라 같이 움직이기 좋아요.' },
+    { id: 'after_food', phase: 'after', offset: -10, cat: '준비물', notify: false, title: '먹고 싶다던 음식 같이 먹기', detail: '생리 중에 미뤄둔 음식으로 소소한 즐거움을 챙겨 보세요.' },
+    { id: 'after_note', phase: 'after', offset: -12, cat: '건강', notify: false, title: '이번에 유난히 힘들었던 점 메모하기', detail: '통증이나 양이 평소와 달랐다면, 진료 때 말할 수 있게 같이 적어 두세요.' }
   ];
+  const DEFAULT_CARE = CARE_LIB.filter(x => x.def).map(({ id, title, offset, notify }) => ({ id, title, offset, notify }));
+  const careLib = id => CARE_LIB.find(x => x.id === id);
+  function carePhase(offset) { return offset > 0 ? 'pms' : offset >= -1 ? 'period_early' : offset >= -5 ? 'period_late' : 'after'; }
   function careItems() { return (data.settings.careItems && data.settings.careItems.length) ? data.settings.careItems : DEFAULT_CARE.map(x => Object.assign({}, x)); }
   function careWhen(offset) { return offset > 0 ? `예정일 ${offset}일 전` : offset === 0 ? '예정일 당일' : `생리 ${1 - offset}일째`; }
   function hideFertile() { return !!(data.settings.hideMode || data.settings.pillMode); }
@@ -196,8 +222,10 @@
       const items = careItems().filter(x => x.notify);
       for (const r of famCache || []) {
         for (const c of (r.cycles || []).slice(0, 3)) {
-          for (const it of items) {
-            out.push({ fire_at: at(C.addDays(c.start, -it.offset), data.settings.careTime || '19:00'), kind: 'care:' + it.id, body: `${r.name || '가족'} · ${it.title}` });
+          const byDay = {};
+          for (const it of items) { const d = C.addDays(c.start, -it.offset); (byDay[d] = byDay[d] || []).push(it.title); }
+          for (const [d, ts] of Object.entries(byDay)) {
+            out.push({ fire_at: at(d, data.settings.careTime || '19:00'), kind: 'care:' + d, body: `${r.name || '가족'} · ${ts[0]}${ts.length > 1 ? ` 외 ${ts.length - 1}개` : ''}` });
           }
         }
       }
@@ -531,11 +559,51 @@
     return cs[0] || null;
   }
   const CARE_TIPS = [
-    ['생리 전 며칠은 예민할 수 있어요', '호르몬 변화로 기분이 오르내리거나 쉽게 피곤해질 수 있어요(생리전증후군). 이유를 묻기보다 "쉬어도 돼"라고 말해 주세요.'],
-    ['배를 따뜻하게 해 주세요', '찜질팩이나 온열매트로 아랫배와 허리를 따뜻하게 하면 생리통이 한결 나아지는 경우가 많아요. 너무 뜨겁지 않게, 오래 대고 있지 않게만 챙겨 주세요.'],
-    ['몸을 덜 쓰게 도와주세요', '설거지·빨래·장보기처럼 서서 움직이는 일을 대신 맡아 주면 실제로 큰 도움이 돼요.'],
-    ['이럴 땐 병원을 권해 주세요', '평소 먹는 진통제로도 가라앉지 않을 만큼 아프거나, 양이 평소보다 훨씬 많거나, 기간이 유난히 길어지면 산부인과 진료를 권해 주세요.']
+    { phase: 'pms', h: 'PMS는 성격이 아니라 몸의 변화예요', b: '생리 전 며칠~2주 사이 호르몬 변화로 짜증, 처지는 기분, 피로, 붓기가 생길 수 있어요. 마음먹는다고 참아지는 게 아니라서, 공감과 휴식이 가장 큰 도움이 돼요.' },
+    { phase: 'pms', h: '단 게 당기는 것도 흔한 일이에요', b: '생리 전에는 단 음식이나 빵·면이 유난히 당길 수 있어요. 탓하지 말고, 좋아하는 간식을 조금 챙겨 주는 정도면 충분해요.' },
+    { phase: 'period_early', h: '생리통은 자궁이 수축하면서 생겨요', b: '생리 1~2일째에 자궁 근육이 수축하면서 아랫배·허리가 아파요. 따뜻한 찜질은 근육을 풀어 통증을 줄여 줘요. 저온 화상이 생기지 않게 너무 뜨겁거나 오래 대지 않게만 해 주세요.' },
+    { phase: 'period_early', h: '설사·두통이 같이 올 수 있어요', b: '생리 초반엔 배탈처럼 설사나 메스꺼움, 두통이 함께 오기도 해요. 자극적인 음식보다 따뜻하고 부드러운 음식을 챙겨 주세요.' },
+    { phase: 'period_early', h: '유난히 졸리고 지칠 수 있어요', b: '통증과 몸의 변화로 평소보다 쉽게 지쳐요. 게으른 게 아니라 몸이 쉬어야 하는 때예요.' },
+    { phase: 'period_early', h: '심한 통증을 참을 필요는 없어요', b: '아내가 평소 먹는 약이 있다면 쉽게 찾을 수 있게 두고 물 한 잔을 챙겨 주세요. 어떤 약을 먹을지는 아내나 약사·의사에게 맡겨 주세요.' },
+    { phase: 'period_late', h: '양이 많으면 철분이 부족해지기 쉬워요', b: '생리 양이 많은 편이면 어지럽거나 쉽게 피곤할 수 있어요. 소고기·달걀·시금치·콩류 같은 음식을 식사에 넣어 보세요.' },
+    { phase: 'after', h: '생리가 끝나면 컨디션이 나아지는 편이에요', b: '몸이 가벼워지고 기분이 밝아지는 사람이 많아서, 미뤄둔 데이트나 나들이를 잡기 좋아요. 사람마다 다르니 먼저 물어보세요.' },
+    { phase: 'all', h: '주기는 21~35일이면 보통이에요', b: '스트레스나 수면 부족으로 며칠씩 당겨지거나 늦어질 수 있어요. 앱의 예정일은 예측이라, 하루 이틀 어긋나는 건 자연스러워요.' },
+    { phase: 'all', h: '감정을 호르몬 탓으로 돌리지 마세요', b: '"그날이라 예민하구나"는 진짜 고민을 가볍게 만드는 말로 들려요. 이유를 따지기보다 "오늘 많이 힘들었구나"라고 받아 주세요.' }
   ];
+  const CARE_DOCTOR = [
+    '생리대가 1시간마다 흠뻑 젖는 일이 몇 시간 이어질 때',
+    '생리가 7일 넘게 이어지거나, 500원 동전보다 큰 핏덩이가 자주 나올 때',
+    '생리통이 전보다 갑자기 심해졌거나, 평소 먹는 진통제와 휴식으로도 일상생활이 어려울 때',
+    '생리 기간이 아닌데 피가 비치거나, 관계 후 출혈·통증이 있을 때',
+    '냄새나는 분비물이 있거나, 생리가 끝난 뒤에도 아랫배·골반 통증이 계속될 때',
+    '주기가 몇 달째 크게 불규칙하거나, 생리가 3개월 넘게 없을 때'
+  ];
+  const CARE_URGENT = '탐폰을 쓰는 중에 갑자기 고열·구토·발진이 생기거나, 어지러워 쓰러질 것 같으면 바로 응급실로 가세요.';
+  const CARE_MYTHS = [
+    ['생리 중 운동은 해롭다', '무리한 운동만 피하면 돼요. 걷기·스트레칭 같은 가벼운 운동은 오히려 생리통과 처지는 기분에 도움이 돼요.'],
+    ['생리 중엔 머리 감거나 샤워하면 안 된다', '근거 없는 속설이에요. 따뜻한 물로 씻으면 개운하고 위생에도 좋아요.'],
+    ['생리통은 원래 참는 거고, 출산하면 낫는다', '사람마다 달라요. 일상이 힘들 만큼 아프면 자궁내막증 같은 질환일 수 있어 진료를 받아 보는 게 좋아요.'],
+    ['생리 중엔 임신이 안 된다', '가능성은 낮지만 0은 아니에요. 주기가 짧거나 불규칙하면 생길 수 있어요.']
+  ];
+  const CARE_SRC = '참고: ACOG(미국산부인과학회), NHS(영국 국민보건서비스), Mayo Clinic, 질병관리청 국가건강정보포털. 일반 정보이며 진료를 대신하지 않아요.';
+  function careKnowledge(phase) {
+    const tips = phase ? CARE_TIPS.filter(x => x.phase === phase).concat(CARE_TIPS.filter(x => x.phase !== phase)) : CARE_TIPS;
+    const tip = x => `<p style="margin:0 0 4px;font-size:15px;font-weight:700">${x.h}</p><p class="sub" style="margin:0 0 12px;line-height:1.6;font-size:14px">${x.b}</p>`;
+    return `<div class="card"><h2>알아두면 좋은 것</h2>
+        ${phase ? `<p class="sub" style="margin:-4px 0 10px;font-size:12px">지금 시기(${CARE_PHASES[phase]})에 맞는 것부터 보여요</p>` : ''}
+        ${tips.slice(0, 3).map(tip).join('')}
+        <details><summary class="sub" style="cursor:pointer;font-size:14px;padding:6px 0">더 보기 (${tips.length - 3}개)</summary><div style="margin-top:10px">${tips.slice(3).map(tip).join('')}</div></details>
+      </div>
+      <div class="card"><h2>이럴 땐 병원을 권해 주세요</h2>
+        <ul style="margin:0;padding-left:18px;line-height:1.6;font-size:14px">${CARE_DOCTOR.map(x => `<li style="margin-bottom:6px">${x}</li>`).join('')}</ul>
+        <p style="margin:10px 0 0;font-size:14px;line-height:1.6;font-weight:700">${CARE_URGENT}</p>
+      </div>
+      <div class="card"><details><summary style="cursor:pointer;font-size:16px;font-weight:700">잘못 알려진 속설</summary>
+        <div style="margin-top:12px">${CARE_MYTHS.map(([m, r]) => `<p style="margin:0 0 4px;font-size:14px;font-weight:700"><s>${m}</s></p><p class="sub" style="margin:0 0 12px;line-height:1.6;font-size:14px">${r}</p>`).join('')}</div>
+      </details></div>
+      <p class="note">${CARE_SRC}</p>`;
+  }
+  function careDetail(it) { const l = careLib(it.id); return it.detail || (l && l.detail) || ''; }
   function renderCare() {
     setTabs('care');
     const t = C.today();
@@ -548,18 +616,32 @@
       return;
     }
     ensureFamily(() => render(true));
+    const items = careItems().slice().sort((a, b) => b.offset - a.offset);
     if (!famCache.length) {
-      $out.innerHTML = `${BLOSSOM}<h1>챙기기</h1><div class="card"><p style="margin:0;font-size:14px;line-height:1.6">아직 연결된 가족이 없어요. 가족 폰의 설정 → 가족과 공유에서 초대 코드를 받아, 이 폰의 설정 → 가족 알림 받기에 입력해 주세요.</p></div>`;
+      // 연결 전: 날짜 없이 시기별 할 일과 지식을 보여 준다
+      const groups = Object.keys(CARE_PHASES).map(ph => {
+        const its = items.filter(it => carePhase(it.offset) === ph);
+        if (!its.length) return '';
+        return `<p class="sub" style="margin:14px 0 4px;font-size:13px;font-weight:700">${CARE_PHASES[ph]}</p>
+          <div class="list">${its.map(it => `<div class="item" style="align-items:flex-start"><span style="line-height:1.45">${esc(it.title)}<br><span class="sub" style="font-size:12px">${careWhen(it.offset)}${careDetail(it) ? ' · ' + esc(careDetail(it)) : ''}</span></span></div>`).join('')}</div>`;
+      }).join('');
+      $out.innerHTML = `${BLOSSOM}<p class="sub" style="position:relative">챙기기</p><h1>아직 연결 전이에요</h1>
+        <div class="card"><p style="margin:0;font-size:14px;line-height:1.6">아내 폰의 설정 → 가족과 공유에서 초대 코드를 받아, 이 폰의 설정 → 가족 알림 받기에 입력하면 날짜에 맞춰 알려 드려요. 그전에는 시기별로 챙길 일을 미리 봐 두세요.</p>
+          <div class="center" style="margin-top:12px"><button class="btn soft" id="goFam">초대 코드 입력하기</button></div></div>
+        <div class="card"><h2>시기별로 챙길 일</h2>${groups}</div>
+        ${careKnowledge(null)}`;
+      document.getElementById('goFam').onclick = () => { location.hash = '#settings'; render(); setTimeout(() => { const el = document.getElementById('codeIn'); if (el) { el.scrollIntoView({ block: 'center' }); el.focus(); } }, 50); };
       return;
     }
     if (!ui.famSel || !famCache.find(r => r.owner_id === ui.famSel)) ui.famSel = famCache[0].owner_id;
     const r = famCache.find(x => x.owner_id === ui.famSel);
     const who = esc(r.name || '가족');
     const c = nextCycleOf(r);
-    let big = '예정 정보를 기다리는 중', sub = '공유가 업데이트되면 바뀌어요';
+    let big = '예정 정보를 기다리는 중', sub = '공유가 업데이트되면 바뀌어요', phase = null;
     if (c) {
       const dStart = C.diffDays(t, c.start);
       const careS = c.care_start || c.start;
+      phase = dStart > 7 ? 'after' : carePhase(dStart);
       if (c.end && t >= c.start && t <= c.end) { big = '지금 생리 중이에요'; sub = `${md(c.end)}까지 · 따뜻하게 챙겨 주세요`; }
       else if (t >= careS && t < c.start) { big = '지금 배려 기간이에요'; sub = `생리 예정 ${md(c.start)}`; }
       else { big = `생리 예정 D-${dStart}`; sub = `${md(c.start)}${c.care_start ? ` · 배려 기간 ${md(c.care_start).replace(/ \(.\)$/, '')}부터` : ''}`; }
@@ -567,16 +649,16 @@
     // 이번 주기 체크 상태: careDone[주기 시작일] = [항목 id]
     const key = c ? c.start : '';
     const done = ((s.careDone || {})[key]) || [];
-    const items = careItems().slice().sort((a, b) => b.offset - a.offset);
     const list = items.map(it => {
       const day = c ? C.addDays(c.start, -it.offset) : null;
       const dd = day ? C.diffDays(t, day) : null;
-      const when = !day ? careWhen(it.offset) : dd === 0 ? '오늘' : dd > 0 ? `${dd}일 뒤 · ${md(day)}` : `${md(day)} 지남`;
+      const when = !day ? '' : dd === 0 ? ' · 오늘' : dd > 0 ? ` · ${dd}일 뒤 ${md(day)}` : ` · ${md(day)} 지남`;
       const isDone = done.includes(it.id);
+      const det = careDetail(it);
       return `<div class="item" style="align-items:flex-start;gap:10px">
         <label style="display:flex;gap:10px;align-items:flex-start;flex:1;cursor:pointer;min-height:44px">
           <input type="checkbox" data-care-done="${esc(it.id)}" ${isDone ? 'checked' : ''} style="width:22px;height:22px;margin-top:2px;accent-color:var(--accent);flex-shrink:0">
-          <span style="line-height:1.45${isDone ? ';text-decoration:line-through;color:var(--sub)' : ''}">${esc(it.title)}<br><span class="sub" style="font-size:12px">${careWhen(it.offset)} · ${when}</span></span>
+          <span style="line-height:1.45${isDone ? ';text-decoration:line-through;color:var(--sub)' : ''}">${esc(it.title)}<br><span class="sub" style="font-size:12px">${careWhen(it.offset)}${when}</span>${det && !isDone && !(dd < 0) ? `<br><span class="sub" style="font-size:13px;line-height:1.5">${esc(det)}</span>` : ''}</span>
         </label>
         <button type="button" class="iconbtn" data-care-bell="${esc(it.id)}" aria-pressed="${!!it.notify}" aria-label="${esc(it.title)} 알림 ${it.notify ? '끄기' : '켜기'}" style="flex-shrink:0;color:${it.notify ? 'var(--ink)' : 'var(--line)'}">
           <svg aria-hidden="true" viewBox="0 0 24 24" width="20" height="20" fill="${it.notify ? 'currentColor' : 'none'}" stroke="currentColor" stroke-width="2" stroke-linejoin="round"><path d="M6 16V11a6 6 0 0 1 12 0v5l2 2H4z"/><path d="M10 20a2 2 0 0 0 4 0" fill="none"/></svg>
@@ -584,6 +666,8 @@
         <button type="button" class="iconbtn" data-care-del="${esc(it.id)}" aria-label="${esc(it.title)} 지우기" style="flex-shrink:0">✕</button>
       </div>`;
     }).join('');
+    const have = new Set(items.map(x => x.id));
+    const more = CARE_LIB.filter(x => !have.has(x.id));
     $out.innerHTML = `${BLOSSOM}
       ${famCache.length > 1 ? `<div class="chips" style="margin-bottom:10px">${famCache.map(x => `<button type="button" class="chip" data-fam="${esc(x.owner_id)}" aria-pressed="${x.owner_id === ui.famSel}">${esc(x.name || '가족')}</button>`).join('')}</div>` : ''}
       <p class="sub" style="position:relative">${who}님 챙기기</p>
@@ -592,16 +676,16 @@
       ${sb && user && !pushOn ? '<div class="card between"><span style="font-size:14px">챙길 날 알림 받기</span><button class="btn soft" id="np">알림 켜기</button></div>' : ''}
       <div class="card"><h2>이번에 챙길 일</h2>
         <div class="list">${list}</div>
+        ${more.length ? `<details style="margin-top:12px"><summary class="sub" style="cursor:pointer;font-size:14px;padding:6px 0">추천 목록에서 더 고르기 (${more.length}개)</summary>
+          <div class="list" style="margin-top:8px">${more.map(x => `<div class="item" style="align-items:flex-start;gap:10px"><span style="flex:1;line-height:1.45">${esc(x.title)}<br><span class="sub" style="font-size:12px">${careWhen(x.offset)} · ${x.cat}</span></span><button class="btn small soft" data-care-pick="${x.id}" aria-label="${esc(x.title)} 추가">추가</button></div>`).join('')}</div></details>` : ''}
         <div class="row" style="margin-top:12px;flex-wrap:wrap">
-          <input type="text" id="careNew" maxlength="40" placeholder="예: 핫팩 사 두기" aria-label="챙길 일 추가" style="flex:1 1 160px">
-          <select id="careOff" aria-label="언제" style="width:auto;flex:0 0 auto">${[7, 5, 3, 2, 1, 0, -1, -2].map(n => `<option value="${n}" ${n === 2 ? 'selected' : ''}>${careWhen(n)}</option>`).join('')}</select>
+          <input type="text" id="careNew" maxlength="40" placeholder="직접 추가: 예) 핫팩 사 두기" aria-label="챙길 일 추가" style="flex:1 1 160px">
+          <select id="careOff" aria-label="언제" style="width:auto;flex:0 0 auto">${[7, 5, 3, 2, 1, 0, -1, -2, -4, -7].map(n => `<option value="${n}" ${n === 2 ? 'selected' : ''}>${careWhen(n)}</option>`).join('')}</select>
           <button class="btn small" id="careAdd">추가</button>
         </div>
-        <p class="note">종 모양을 누르면 그 항목의 알림을 켜고 끌 수 있어요. 알림은 설정에서 정한 시간(기본 저녁 7시)에 와요.</p>
+        <p class="note">종 모양을 누르면 그 항목의 알림을 켜고 끌 수 있어요. 같은 날 챙길 일은 알림 하나로 묶어서, 설정에서 정한 시간(기본 저녁 7시)에 보내요.</p>
       </div>
-      <div class="card"><h2>알아두면 좋은 것</h2>
-        ${CARE_TIPS.map(([h, b]) => `<p style="margin:0 0 4px;font-size:15px;font-weight:700">${h}</p><p class="sub" style="margin:0 0 12px;line-height:1.6;font-size:14px">${b}</p>`).join('')}
-      </div>`;
+      ${careKnowledge(phase)}`;
     const save = (list2) => { s.careItems = list2; commit(); syncReminders(); render(true); };
     const np = document.getElementById('np'); if (np) np.onclick = enablePush;
     document.querySelectorAll('[data-fam]').forEach(b => b.onclick = () => { ui.famSel = b.dataset.fam; render(true); });
@@ -613,6 +697,7 @@
     });
     document.querySelectorAll('[data-care-bell]').forEach(b => b.onclick = () => save(careItems().map(x => x.id === b.dataset.careBell ? Object.assign({}, x, { notify: !x.notify }) : x)));
     document.querySelectorAll('[data-care-del]').forEach(b => b.onclick = () => { if (confirm('이 항목을 지울까요?')) save(careItems().filter(x => x.id !== b.dataset.careDel)); });
+    document.querySelectorAll('[data-care-pick]').forEach(b => b.onclick = () => { const x = careLib(b.dataset.carePick); save(careItems().concat([{ id: x.id, title: x.title, offset: x.offset, notify: x.notify }])); toast('추가했어요.'); });
     document.getElementById('careAdd').onclick = () => {
       const v = document.getElementById('careNew').value.trim().slice(0, 40); if (!v) return toast('챙길 일을 입력해 주세요.');
       save(careItems().concat([{ id: 'u' + Date.now().toString(36), title: v, offset: +document.getElementById('careOff').value, notify: true }]));
@@ -644,12 +729,9 @@
     }
     // 화면을 그린 뒤 최신 정보를 한 번 더 받아와 달라졌으면 다시 그린다
     loadFamily().then(rows => { if (JSON.stringify(rows) !== JSON.stringify(famCache)) { famCache = rows; render(true); } });
-    if (!famCache.length) {
-      $out.innerHTML = `<h1>가족 달력</h1><div class="card"><p style="margin:0;font-size:14px">연결된 가족이 없어요. 설정 → 가족 알림 받기에서 초대 코드를 입력해 주세요.</p></div>`;
-      return;
-    }
-    if (!ui.famSel || !famCache.find(r => r.owner_id === ui.famSel)) ui.famSel = famCache[0].owner_id;
-    const r = famCache.find(x => x.owner_id === ui.famSel);
+    const linked = famCache.length > 0;
+    if (linked && (!ui.famSel || !famCache.find(r => r.owner_id === ui.famSel))) ui.famSel = famCache[0].owner_id;
+    const r = linked ? famCache.find(x => x.owner_id === ui.famSel) : { cycles: [], scope: 'period', name: '' };
     if (!ui.calMonth) ui.calMonth = t.slice(0, 7);
     if (!ui.calSel) ui.calSel = t;
     const [y, m] = ui.calMonth.split('-').map(Number);
@@ -669,7 +751,7 @@
     const msg = { predicted: ['생리 예정', '몸이 힘든 날이에요. 따뜻하게 챙겨 주세요.'], care: ['배려 기간', '생리 전이라 예민하거나 피곤할 수 있어요.'], ovulation: ['배란 예정일', '예측한 날짜라 실제와 다를 수 있어요.'], fertile: ['가임기', '예측한 기간이라 실제와 다를 수 있어요.'] }[ty] || ['평소', ''];
     $out.innerHTML = `
       ${famCache.length > 1 ? `<div class="chips" style="margin-bottom:10px">${famCache.map(x => `<button type="button" class="chip" data-fam="${esc(x.owner_id)}" aria-pressed="${x.owner_id === ui.famSel}">${esc(x.name || '가족')}</button>`).join('')}</div>` : ''}
-      <p class="sub" style="text-align:center">${who}님의 공유 일정</p>
+      ${linked ? `<p class="sub" style="text-align:center">${who}님의 공유 일정</p>` : '<p class="sub" style="text-align:center">아직 연결 전이에요</p>'}
       <div class="between">
         <button class="iconbtn" id="calPrev" aria-label="이전 달">${ARROW_L}</button>
         <h1 style="margin:0">${y}년 ${m}월</h1>
@@ -677,7 +759,8 @@
       </div>
       <div class="week"><span>일</span><span>월</span><span>화</span><span>수</span><span>목</span><span>금</span><span>토</span></div>
       <div class="days">${cells.join('')}</div>
-      <div class="legend">
+      ${linked ? '' : '<div class="card" style="margin-top:14px"><p style="margin:0;font-size:14px;line-height:1.6">아내 폰에서 받은 초대 코드를 설정 → 가족 알림 받기에 입력하면, 이 달력에 배려 기간과 생리 예정일이 표시돼요.</p></div>'}
+      ${linked ? `      <div class="legend">
         ${r.scope !== 'period' ? '<span><i class="sw care"></i>배려 기간</span>' : ''}
         <span><i class="sw pred"></i>생리 예정</span>
         ${hasFert ? '<span><i class="sw fertile"></i>가임기</span><span><i class="sw ovul"></i>배란 예정일</span>' : ''}
@@ -687,7 +770,7 @@
         <p class="big">${msg[0]}</p>
         ${msg[1] ? `<p class="sub" style="margin-top:4px">${msg[1]}</p>` : ''}
       </div>
-      <p class="note">${who}님이 공유한 예측 날짜예요. 내 기록 달력은 설정 → 남편 모드를 끄면 다시 보여요.</p>`;
+      <p class="note">${who}님이 공유한 예측 날짜예요. 내 기록 달력은 설정 → 남편 모드를 끄면 다시 보여요.</p>` : ''}`;
     document.getElementById('calPrev').onclick = () => { ui.calMonth = C.fmt(new Date(y, m - 2, 1)).slice(0, 7); render(true); };
     document.getElementById('calNext').onclick = () => { ui.calMonth = C.fmt(new Date(y, m, 1)).slice(0, 7); render(true); };
     document.querySelectorAll('[data-d]').forEach(b => b.onclick = () => { ui.calSel = b.dataset.d; render(true); });
