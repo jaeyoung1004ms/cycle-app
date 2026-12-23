@@ -67,10 +67,29 @@
     }
   }
 
+  // 로그인 없이 쓰던 이 폰의 기록 (로그인 전 저장 공간)
+  function loadLocalOnly() {
+    try { const t = localStorage.getItem('cycle-data-v1:local'); return t ? JSON.parse(t) : null; } catch (e) { return null; }
+  }
   async function pullRemote() {
     if (!sb || !user) return;
     const { data: row, error } = await sb.from('cycle_data').select('payload, updated_at').eq('user_id', user.id).maybeSingle();
     if (error) { if (navigator.onLine) toast('서버에서 불러오지 못했어요. 이 기기 기록으로 계속합니다.'); return; }
+    // 처음 로그인한 계정이 비어 있고 이 폰에 로그인 없이 쓰던 기록이 있으면 계정으로 옮긴다
+    const remoteEmpty = !row || !row.payload || !(row.payload.periods || []).length;
+    const old = loadLocalOnly();
+    if (remoteEmpty && !data.periods.length && old && (old.periods || []).length) {
+      if (confirm(`이 폰에 로그인 없이 쓰던 기록(생리 ${old.periods.length}회)이 있어요. 이 계정으로 옮길까요?`)) {
+        data = Object.assign(blank(), old);
+        data.settings = Object.assign(blank().settings, old.settings || {});
+        data.updatedAt = Date.now();
+        saveLocal();
+        try { localStorage.removeItem('cycle-localonly'); } catch (e) {}
+        await pushRemote();
+        toast('기록을 계정으로 옮겼어요. 원래 기록도 이 폰에 그대로 남아 있어요.');
+        return;
+      }
+    }
     if (row && row.payload && (row.payload.updatedAt || 0) > (data.updatedAt || 0)) {
       data = Object.assign(blank(), row.payload);
       data.settings = Object.assign(blank().settings, data.settings);
