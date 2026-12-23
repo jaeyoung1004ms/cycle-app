@@ -6,6 +6,7 @@
   const $tabs = document.getElementById('tabs');
   let $out = $app;   // 지금 그릴 영역 (태블릿에서는 왼쪽/오른쪽 칸)
   let lastRouteKey = '';
+  let navDepth = 0;  // 앱 안에서 이동한 횟수 (돌아가기 판단용)
   function isWide() { return document.documentElement.classList.contains('wide'); }
   // 태블릿에서는 두 칸을 함께 다시 그린다 (달력 표시가 바로 바뀌도록)
   function redraw(fn, arg) { if (isWide()) render(true); else fn(arg); }
@@ -245,8 +246,21 @@
     const [name, arg] = h.split('/');
     return { name, arg };
   }
+  function arrangeTabs() {
+    const start = (data && data.settings.startScreen) || 'home';
+    const links = [...$tabs.querySelectorAll('a')];
+    const order = ['home', 'calendar', 'log', 'stats', 'family', 'settings'];
+    const visible = order.filter(k => { const a = $tabs.querySelector(`[data-tab="${k}"]`); return a && !a.classList.contains('hidden'); });
+    const rest = visible.filter(k => k !== start);
+    const mid = Math.floor((visible.length - 1) / 2);
+    rest.splice(mid, 0, start);
+    const hidden = order.filter(k => !visible.includes(k));
+    rest.concat(hidden).forEach(k => { const a = $tabs.querySelector(`[data-tab="${k}"]`); if (a) $tabs.appendChild(a); });
+    links.forEach(a => a.classList.toggle('primary', a.dataset.tab === start));
+  }
   function setTabs(active) {
     $tabs.classList.remove('hidden');
+    arrangeTabs();
     $tabs.querySelectorAll('a').forEach(a => { if (a.dataset.tab === active) a.setAttribute('aria-current', 'page'); else a.removeAttribute('aria-current'); });
   }
 
@@ -504,13 +518,17 @@
     const hide = data.settings.hideMode;
     const inP = C.dayType(data.periods, data.settings, day) === 'period';
     $out.innerHTML = `
-      <div class="between">
-        <a class="iconbtn" href="#log/${C.addDays(day, -1)}" aria-label="전날">${ARROW_L}</a>
-        <div style="text-align:center">
+      <div class="logtop">
+        <button type="button" class="backbtn" id="goBack">${ARROW_L}<span>돌아가기</span></button>
+        ${day !== t ? '<button type="button" class="btn soft small" id="goToday">오늘로</button>' : ''}
+      </div>
+      <div class="daynav">
+        <button type="button" class="iconbtn" id="prevDay" aria-label="전날 기록">${ARROW_L}</button>
+        <div style="text-align:center;min-width:180px">
           <p class="sub">${st.hasData && st.cycleDay > 0 ? `주기 ${st.cycleDay}일차` : ''}${day === t ? ' · 오늘' : ''}</p>
           <h1 style="margin:0;font-size:22px">${md(day)}</h1>
         </div>
-        ${day < t ? `<a class="iconbtn" href="#log/${C.addDays(day, 1)}" aria-label="다음 날">${ARROW_R}</a>` : '<span style="width:44px"></span>'}
+        ${day < t ? '<button type="button" class="iconbtn" id="nextDay" aria-label="다음 날 기록">' + ARROW_R + '</button>' : '<span style="width:46px"></span>'}
       </div>
       ${hide ? '' : `<div class="card"><div class="between"><h2>성생활</h2><span class="sub" style="font-size:12px;margin-bottom:10px">가림 모드에서 숨겨져요</span></div>${chips(INTIMACY, L.sex, 'sex')}</div>`}
       <div class="card"><div class="between"><h2 style="margin:0">생리</h2>
@@ -539,6 +557,15 @@
     });
     const bind = (id, k, prop) => { const el = document.getElementById(id); el.onchange = () => setLog(day, { [k]: prop ? el[prop] : el.value.trim() }); };
     bind('pill', 'pill', 'checked'); bind('temp', 'temp'); bind('wt', 'weight'); bind('memo', 'memo');
+    // 날짜 이동은 기록을 쌓지 않게 바꿔치기, 돌아가기는 들어오기 전 화면으로
+    const go = d => location.replace('#log/' + d);
+    document.getElementById('prevDay').onclick = () => go(C.addDays(day, -1));
+    const nd = document.getElementById('nextDay'); if (nd) nd.onclick = () => go(C.addDays(day, 1));
+    const gt = document.getElementById('goToday'); if (gt) gt.onclick = () => go(t);
+    document.getElementById('goBack').onclick = () => {
+      if (navDepth > 0) history.back();
+      else location.replace('#' + ((data.settings.startScreen) || 'home'));
+    };
     const pst = document.getElementById('pst'); if (pst) pst.onclick = () => { startPeriod(day); redraw(renderLog, day); };
     const pend = document.getElementById('pend'); if (pend) pend.onclick = () => { endPeriod(day); redraw(renderLog, day); toast('생리 종료일로 기록했어요.'); };
     const pdel = document.getElementById('pdel'); if (pdel) pdel.onclick = () => { if (confirm('이 날의 생리 시작 기록을 지울까요?')) { removePeriodAt(day); redraw(renderLog, day); } };
@@ -809,7 +836,7 @@
   }
 
   // ---------- 시작 ----------
-  window.addEventListener('hashchange', () => render());
+  window.addEventListener('hashchange', () => { navDepth++; render(); });
   window.addEventListener('online', () => { if (sb && user && data) pushRemote(); });
   let wasWide = isWide();
   window.addEventListener('resize', () => { if (isWide() !== wasWide) { wasWide = isWide(); if (data) render(true); } });
@@ -828,6 +855,14 @@
     data = loadLocal();
     if (user) { await pullRemote(); await refreshFamilyFlag(); }
     render();
+    hideSplash();
   }
-  boot();
+  // 인트로: 최소 1.1초 보여주고 사라짐 (동작 줄이기 설정이면 짧게)
+  const splashStart = Date.now();
+  function hideSplash() {
+    const sp = document.getElementById('splash'); if (!sp) return;
+    const min = matchMedia('(prefers-reduced-motion: reduce)').matches ? 300 : 1100;
+    setTimeout(() => { sp.classList.add('out'); setTimeout(() => sp.remove(), 500); }, Math.max(0, min - (Date.now() - splashStart)));
+  }
+  boot().catch(() => hideSplash());
 })();
