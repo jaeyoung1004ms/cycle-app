@@ -121,14 +121,14 @@ nav.tabs a[aria-current="page"]{color:var(--softText);font-weight:700}
 .pin{width:180px;text-align:center;font-size:24px;letter-spacing:8px}
 .hidden{display:none !important}
 /* 시작 인트로 */
-#splash{position:fixed;inset:0;z-index:50;background:var(--bg);color:var(--accent);display:flex;flex-direction:column;align-items:center;justify-content:center;gap:6px;transition:opacity .45s ease}
-#splash .arc{animation:sdraw 1s ease-out both}
+#splash{position:fixed;inset:0;z-index:50;background:var(--bg);color:var(--accent);display:flex;flex-direction:column;align-items:center;justify-content:center;gap:6px;transition:opacity .5s ease}
+#splash .spin{transform-box:view-box;transform-origin:60px 60px;animation:sspin 1.5s cubic-bezier(.45,0,.15,1) .15s both}
 #splash .sname{margin:14px 0 0;font-family:var(--head);font-size:24px;font-weight:700;color:var(--ink);animation:srise .6s .15s ease-out both}
 #splash .stag{margin:0;font-size:13px;color:var(--sub);animation:srise .6s .3s ease-out both}
 #splash.out{opacity:0;pointer-events:none}
-@keyframes sdraw{from{stroke-dashoffset:276}}
+@keyframes sspin{from{transform:rotate(-180deg)}}
 @keyframes srise{from{opacity:0;transform:translateY(8px)}}
-@media (prefers-reduced-motion: reduce){#splash .arc,#splash .sname,#splash .stag{animation:none}#splash{transition:none}}
+@media (prefers-reduced-motion: reduce){#splash .spin,#splash .sname,#splash .stag{animation:none}#splash{transition:none}}
 /* 첫 화면 탭: 가운데, 혼자 다른 색 */
 nav.tabs a.primary svg{width:40px;height:40px;padding:8px;margin-top:-10px;border-radius:20px;background:var(--accent);color:var(--onAccent);box-shadow:0 2px 6px rgba(0,0,0,.15)}
 nav.tabs a.primary{color:var(--ink)}
@@ -171,7 +171,7 @@ html.wide nav.tabs a{width:96px}
 </head>
 <body>
 <div id="splash" aria-hidden="true">
-  <svg viewBox="0 0 120 120" width="96" height="96"><circle cx="60" cy="60" r="44" fill="none" stroke="currentColor" stroke-opacity=".15" stroke-width="10"/><circle class="arc" cx="60" cy="60" r="44" fill="none" stroke="currentColor" stroke-width="10" stroke-linecap="round" stroke-dasharray="276" stroke-dashoffset="69" transform="rotate(-90 60 60)"/><circle cx="60" cy="16" r="5" fill="var(--bg)"/></svg>
+  <svg viewBox="0 0 120 120" width="96" height="96"><circle cx="60" cy="60" r="44" fill="none" stroke="currentColor" stroke-opacity=".15" stroke-width="10"/><g class="spin"><circle cx="60" cy="60" r="44" fill="none" stroke="currentColor" stroke-width="10" stroke-linecap="round" stroke-dasharray="276" stroke-dashoffset="69" transform="rotate(-90 60 60)"/><circle cx="60" cy="16" r="5" fill="var(--bg)"/></g></svg>
   <p class="sname">주기 달력</p>
   <p class="stag">나를 위한 작은 달력</p>
 </div>
