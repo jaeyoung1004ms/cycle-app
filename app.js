@@ -861,7 +861,7 @@
   const splashStart = Date.now();
   function hideSplash() {
     const sp = document.getElementById('splash'); if (!sp) return;
-    const min = matchMedia('(prefers-reduced-motion: reduce)').matches ? 600 : 2000; // 링이 반 바퀴 돌고 멈춘 뒤(1.65초) 잠깐 머물렀다 사라짐
+    const min = matchMedia('(prefers-reduced-motion: reduce)').matches ? 1500 : 2000; // 링이 반 바퀴 돌고 멈춘 뒤(1.65초) 잠깐 머물렀다 사라짐
     setTimeout(() => { sp.classList.add('out'); setTimeout(() => sp.remove(), 500); }, Math.max(0, min - (Date.now() - splashStart)));
   }
   boot().catch(() => hideSplash());
