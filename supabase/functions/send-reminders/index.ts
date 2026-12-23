@@ -65,13 +65,17 @@ Deno.serve(async (req) => {
       const s = byOwner.get(sh.owner_id);
       if (!s) continue;
       const who = s.name || '가족';
+      // 공유 요약은 아내 앱을 열 때 갱신되므로, 오래돼도 cycles 목록에서 다가오는 주기를 고른다
+      const up = ((s.cycles ?? []) as { start: string; end?: string; care_start?: string }[]).find((c) => (c.end ?? c.start) >= day);
+      const careStart = up ? (up.care_start ?? null) : s.care_start;
+      const nextStart = up ? up.start : s.next_start;
       let kind = '', body = '';
-      if ((s.scope === 'care' || s.scope === 'care_fertile') && s.care_start) {
-        const d = daysBetween(day, s.care_start);
+      if ((s.scope === 'care' || s.scope === 'care_fertile') && careStart) {
+        const d = daysBetween(day, careStart);
         if (d === 1) { kind = 'care_soon'; body = `${who} · 내일부터 배려 기간이에요`; }
         else if (d === 0) { kind = 'care_start'; body = `${who} · 오늘부터 배려 기간이에요`; }
-      } else if (s.scope === 'period' && s.next_start) {
-        const d = daysBetween(day, s.next_start);
+      } else if (s.scope === 'period' && nextStart) {
+        const d = daysBetween(day, nextStart);
         if (d === 3) { kind = 'period_soon'; body = `${who} · 챙겨줄 날이 3일 남았어요`; }
         else if (d === 0) { kind = 'period_day'; body = `${who} · 오늘 챙겨 주세요`; }
       }

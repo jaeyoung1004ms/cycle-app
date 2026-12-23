@@ -231,7 +231,7 @@
       }
       return out.filter(x => x.fire_at > now).map(x => ({ user_id: user.id, fire_at: x.fire_at.toISOString(), kind: x.kind, body: x.body }));
     }
-    const pr = C.predict(data.periods, data.settings, 2);
+    const pr = C.predict(data.periods, data.settings, 3);
     const s = data.settings;
     for (const c of pr.cycles) {
       for (const n of notifyDays()) {
@@ -240,7 +240,7 @@
       }
     }
     if (s.pillReminder) {
-      for (let i = 0; i < 14; i++) out.push({ fire_at: at(C.addDays(C.today(), i), s.pillTime), kind: 'pill', body: '오늘 챙길 것이 있어요.' });
+      for (let i = 0; i < 45; i++) out.push({ fire_at: at(C.addDays(C.today(), i), s.pillTime), kind: 'pill', body: '오늘 챙길 것이 있어요.' });
     }
     return out.filter(r => r.fire_at > now).map(r => ({ user_id: user.id, fire_at: r.fire_at.toISOString(), kind: r.kind, body: r.body }));
   }
@@ -1200,7 +1200,22 @@
     if (user) { await pullRemote(); await refreshFamilyFlag(); }
     render();
     hideSplash();
+    // 브라우저가 저장공간이 부족할 때 기록을 지우지 않도록 요청
+    try { if (navigator.storage && navigator.storage.persist) navigator.storage.persist(); } catch (e) {}
+    dailyRefresh();
   }
+  // 예측은 날짜가 지나면 달라지므로, 기록을 안 고쳐도 하루 한 번 알림 예약과 가족 공유 요약을 새로 만든다
+  async function dailyRefresh() {
+    if (!sb || !user || !navigator.onLine) return;
+    const k = 'cycle-refresh:' + user.id, t = C.today();
+    try { if (localStorage.getItem(k) === t) return; } catch (e) {}
+    try {
+      if (isHusband()) famCache = await loadFamily();
+      await syncReminders(); await publishSummary();
+      localStorage.setItem(k, t);
+    } catch (e) {}
+  }
+  document.addEventListener('visibilitychange', () => { if (document.visibilityState === 'visible' && data) dailyRefresh(); });
   // 인트로: 2초 보여주고 사라짐 (동작 줄이기 설정이면 짧게)
   const splashStart = Date.now();
   function hideSplash() {
