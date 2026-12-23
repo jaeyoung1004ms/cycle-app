@@ -20,7 +20,7 @@
     : null;
 
   let user = null;          // Supabase 로그인 사용자
-  let localOnly = false;    // 로그인 없이 이 기기에만 저장
+  let localOnly = (() => { try { return localStorage.getItem('cycle-localonly') === '1'; } catch (e) { return false; } })(); // 로그인 없이 쓰기로 한 선택을 기억
   let unlocked = false;
   let data = null;
   let ui = { calMonth: null, calSel: null, logDay: null };
@@ -241,7 +241,7 @@
 
   // ---------- 화면 ----------
   function route() {
-    const h = location.hash.replace('#', '') || (hasFamily() && !(data && data.periods.length) ? 'family' : 'home');
+    const h = location.hash.replace('#', '') || (hasFamily() && !(data && data.periods.length) ? 'family' : ((data && data.settings.startScreen) || 'home'));
     const [name, arg] = h.split('/');
     return { name, arg };
   }
@@ -296,7 +296,7 @@
       const { error } = await sb.auth.signInWithOtp({ email, options: { emailRedirectTo: location.origin + location.pathname } });
       toast(error ? '보내지 못했어요. 주소를 확인해 주세요.' : '메일함에서 로그인 링크를 눌러 주세요.');
     };
-    document.getElementById('lo').onclick = () => { localOnly = true; data = loadLocal(); render(); };
+    document.getElementById('lo').onclick = () => { localOnly = true; try { localStorage.setItem('cycle-localonly', '1'); } catch (e) {} data = loadLocal(); render(); };
   }
 
   function renderLock() {
@@ -415,6 +415,23 @@
     const pb = document.getElementById('pillBtn'); if (pb) pb.onclick = () => { setLog(t, { pill: !pillToday }); redraw(renderHome); };
   }
 
+  // 달력에서 고른 날의 기록 내용
+  function dayDetail(day) {
+    const L = data.logs[day];
+    if (!L) return '<p class="note">이 날 남긴 기록이 없어요.</p>';
+    const rows = [];
+    if (L.flow) rows.push(['생리량', esc(L.flow)]);
+    if (L.symptoms && L.symptoms.length) rows.push(['증상', L.symptoms.map(esc).join(', ')]);
+    if (L.mood) rows.push(['기분', esc(L.mood)]);
+    if (L.sex && !data.settings.hideMode) rows.push(['성생활', esc(L.sex)]);
+    if (L.pill) rows.push(['피임약', '복용']);
+    if (L.temp) rows.push(['기초체온', esc(L.temp) + '°C']);
+    if (L.weight) rows.push(['체중', esc(L.weight) + 'kg']);
+    if (L.memo) rows.push(['메모', esc(L.memo).replace(/\n/g, '<br>')]);
+    if (!rows.length) return '<p class="note">이 날 남긴 기록이 없어요.</p>';
+    return `<div class="list" style="margin-top:10px">${rows.map(([k, v]) => `<div class="item" style="align-items:flex-start;gap:12px"><span class="sub" style="flex:0 0 64px;font-size:13px">${k}</span><span style="flex:1;text-align:right;line-height:1.5">${v}</span></div>`).join('')}</div>`;
+  }
+
   function renderCalendar() {
     setTabs('calendar');
     const t = C.today();
@@ -459,7 +476,8 @@
         <p class="sub">${md(sel)}${sel === t ? ' · 오늘' : ''}</p>
         <p class="big">${info[0]}</p>
         ${info[1] ? `<p class="sub" style="margin-top:4px">${info[1]}</p>` : ''}
-        <div class="center" style="justify-content:flex-start;margin-top:12px"><a class="btn soft" style="display:inline-flex;align-items:center;text-decoration:none" href="#log/${sel}">이 날 기록하기</a></div>
+        ${dayDetail(sel)}
+        <div class="center" style="justify-content:flex-start;margin-top:12px"><a class="btn soft" style="display:inline-flex;align-items:center;text-decoration:none" href="#log/${sel}">${data.logs[sel] ? '기록 고치기' : '이 날 기록하기'}</a></div>
       </div>`;
     document.getElementById('calPrev').onclick = () => { const d = new Date(y, m - 2, 1); ui.calMonth = C.fmt(d).slice(0, 7); render(true); };
     document.getElementById('calNext').onclick = () => { const d = new Date(y, m, 1); ui.calMonth = C.fmt(d).slice(0, 7); render(true); };
@@ -494,6 +512,7 @@
         </div>
         ${day < t ? `<a class="iconbtn" href="#log/${C.addDays(day, 1)}" aria-label="다음 날">${ARROW_R}</a>` : '<span style="width:44px"></span>'}
       </div>
+      ${hide ? '' : `<div class="card"><div class="between"><h2>성생활</h2><span class="sub" style="font-size:12px;margin-bottom:10px">가림 모드에서 숨겨져요</span></div>${chips(INTIMACY, L.sex, 'sex')}</div>`}
       <div class="card"><div class="between"><h2 style="margin:0">생리</h2>
         <div class="row">${inP
           ? `<button class="btn soft small" id="pend">이 날 끝</button>${data.periods.some(p => p.start === day) ? '<button class="btn danger small" id="pdel">시작 기록 삭제</button>' : ''}`
@@ -501,7 +520,6 @@
         <div style="margin-top:12px">${chips(FLOWS, L.flow, 'flow')}</div></div>
       <div class="card"><h2>증상 <span style="font-size:12px;font-weight:400;color:var(--sub)">여러 개 선택</span></h2>${chips(symptomList(), L.symptoms, 'symptoms', true)}</div>
       <div class="card"><h2>기분</h2>${chips(moodList(), L.mood, 'mood')}</div>
-      ${hide ? '' : `<div class="card"><div class="between"><h2>성생활</h2><span class="sub" style="font-size:12px;margin-bottom:10px">가림 모드에서 숨겨져요</span></div>${chips(INTIMACY, L.sex, 'sex')}</div>`}
       <div class="card" style="display:flex;flex-direction:column;gap:12px">
         <label class="switch">피임약 복용<input type="checkbox" id="pill" ${L.pill ? 'checked' : ''}></label>
         <div class="grid2">
@@ -564,6 +582,9 @@
     const ps = C.sortedPeriods(data.periods).reverse();
     const cur = s.theme || 'white';
     $out.innerHTML = `${BLOSSOM}<h1>설정</h1>
+      <div class="card"><h2>앱 시작 화면</h2>
+        <div class="chips">${[['home', '요약'], ['calendar', '달력']].map(([v, l]) => `<button type="button" class="chip" data-start="${v}" aria-pressed="${(s.startScreen || 'home') === v}">${l}</button>`).join('')}</div>
+        <p class="note">앱을 열 때 처음 보이는 화면이에요.</p></div>
       <div class="card"><h2>테마</h2><div class="themes">${THEMES.map(t => `<button type="button" class="theme" data-theme-id="${t.id}" aria-pressed="${cur === t.id}" style="background:${t.bg};color:${t.fg}"><i style="background:${t.fg}"></i>${cur === t.id ? '✓ ' : ''}${t.name}</button>`).join('')}</div>
         <p class="note">테마는 계정에 저장돼서 다른 폰에서 로그인해도 그대로예요.</p></div>
       <div class="card"><label class="f">이름<input type="text" id="nm" value="${esc(s.name)}"></label>
@@ -629,6 +650,7 @@
 
       <p class="note">이 앱의 예측은 평균값에 기반한 추정이며 의료적 판단을 대신하지 않아요. 피임 목적으로 믿고 쓰면 안 되고, 주기가 갑자기 크게 바뀌거나 통증이 심하면 병원 상담을 받아 주세요.</p>`;
     const num = (id, lo, hi, def) => Math.min(hi, Math.max(lo, +document.getElementById(id).value || def));
+    document.querySelectorAll('[data-start]').forEach(b => b.onclick = () => { s.startScreen = b.dataset.start; commit(); redraw(renderSettings); });
     document.querySelectorAll('[data-theme-id]').forEach(b => b.onclick = () => { s.theme = b.dataset.themeId; applyTheme(s.theme); commit(); redraw(renderSettings); });
     document.getElementById('nm').onchange = e => { s.name = e.target.value.trim(); commit(); };
     document.getElementById('cl').onchange = () => { s.cycleLen = num('cl', 15, 60, 28); commit(); };
@@ -685,7 +707,7 @@
     };
     const out = document.getElementById('out'); if (out) out.onclick = async () => { await sb.auth.signOut(); user = null; unlocked = false; render(); };
     bindSharing();
-    const inn = document.getElementById('in'); if (inn) inn.onclick = () => { localOnly = false; render(); };
+    const inn = document.getElementById('in'); if (inn) inn.onclick = () => { localOnly = false; try { localStorage.removeItem('cycle-localonly'); } catch (e) {} render(); };
   }
 
   function bindSharing() {
