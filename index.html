@@ -128,7 +128,7 @@ nav.tabs a[aria-current="page"]{color:var(--softText);font-weight:700}
 #splash.out{opacity:0;pointer-events:none}
 @keyframes sspin{from{transform:rotate(-180deg)}}
 @keyframes srise{from{opacity:0;transform:translateY(8px)}}
-@media (prefers-reduced-motion: reduce){#splash .spin,#splash .sname,#splash .stag{animation:none}#splash{transition:none}}
+/* 인트로는 짧고 느린 반 바퀴라 동작 줄이기 설정과 상관없이 재생 (재영님 요청) */
 /* 첫 화면 탭: 가운데, 혼자 다른 색 */
 nav.tabs a.primary svg{width:40px;height:40px;padding:8px;margin-top:-10px;border-radius:20px;background:var(--accent);color:var(--onAccent);box-shadow:0 2px 6px rgba(0,0,0,.15)}
 nav.tabs a.primary{color:var(--ink)}
@@ -145,7 +145,7 @@ html.wide #paneR{border-left:1px solid var(--cardLine);padding-left:28px;min-hei
 html.wide #paneR .blossom{display:none}
 html.wide #paneL .card .center{display:none}
 html.wide nav.tabs a{width:96px}
-@media (prefers-reduced-motion: reduce){*{transition:none !important;animation:none !important}}
+@media (prefers-reduced-motion: reduce){*:not(#splash):not(#splash *){transition:none !important;animation:none !important}}
 </style>
 <script>
   // 화면 폭에 맞춘 배율: 390px 폰 = 1, 작은 폰은 조금 작게, 큰 폰·태블릿은 크게(최대 1.35)
