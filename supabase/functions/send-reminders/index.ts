@@ -66,7 +66,7 @@ Deno.serve(async (req) => {
       if (!s) continue;
       const who = s.name || '가족';
       let kind = '', body = '';
-      if (s.scope === 'care' && s.care_start) {
+      if ((s.scope === 'care' || s.scope === 'care_fertile') && s.care_start) {
         const d = daysBetween(day, s.care_start);
         if (d === 1) { kind = 'care_soon'; body = `${who} · 내일부터 배려 기간이에요`; }
         else if (d === 0) { kind = 'care_start'; body = `${who} · 오늘부터 배려 기간이에요`; }
