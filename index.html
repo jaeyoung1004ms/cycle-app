@@ -153,6 +153,8 @@ html.wide nav.tabs a{width:96px}
 @keyframes slideR{from{transform:translateX(-30%);opacity:0}to{transform:none;opacity:1}}
 .days.slide-l{animation:slideL .25s ease-out}
 .days.slide-r{animation:slideR .25s ease-out}
+@keyframes movedFlash{from{background:var(--line)}to{background:transparent}}
+.item.moved{animation:movedFlash .6s ease-out}
 .item.leaving{opacity:0;max-height:0!important;padding-top:0;padding-bottom:0;margin:0;border-color:transparent;transition:opacity .5s ease .35s,max-height .35s ease .8s,padding .35s ease .8s,margin .35s ease .8s}
 .sheet-bg{position:fixed;inset:0;background:rgba(0,0,0,.4);z-index:50;opacity:0;transition:opacity .2s}
 .sheet-bg.on{opacity:1}

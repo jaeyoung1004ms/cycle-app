@@ -324,6 +324,8 @@
     const m = document.getElementById('tc'); if (m) m.setAttribute('content', t.bg);
   }
   const ARROW_L = '<svg aria-hidden="true" viewBox="0 0 24 24" width="22" height="22" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"><path d="M15 6l-6 6 6 6"/></svg>';
+  const ARROW_UP = '<svg aria-hidden="true" viewBox="0 0 24 24" width="20" height="20" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M6 15l6-6 6 6"/></svg>';
+  const ARROW_DOWN = '<svg aria-hidden="true" viewBox="0 0 24 24" width="20" height="20" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M6 9l6 6 6-6"/></svg>';
   const ARROW_R = '<svg aria-hidden="true" viewBox="0 0 24 24" width="22" height="22" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"><path d="M9 6l6 6-6 6"/></svg>';
 
   // ---------- 생리 시작/종료 ----------
@@ -558,9 +560,9 @@
     if (L.pill) rows.push(['피임약', '복용']);
     if (L.temp) rows.push(['기초체온', esc(L.temp) + '°C']);
     if (L.weight) rows.push(['체중', esc(L.weight) + 'kg']);
-    if (L.memo) rows.push(['메모', esc(L.memo).replace(/\n/g, '<br>')]);
-    if (!rows.length) return '<p class="note">이 날 남긴 기록이 없어요.</p>';
-    return `<div class="list" style="margin-top:10px">${rows.map(([k, v]) => `<div class="item" style="align-items:flex-start;gap:12px"><span class="sub" style="flex:0 0 64px;font-size:13px">${k}</span><span style="flex:1;text-align:right;line-height:1.5">${v}</span></div>`).join('')}</div>`;
+    if (!rows.length && !L.memo) return '<p class="note">이 날 남긴 기록이 없어요.</p>';
+    const memo = L.memo ? `<div class="item" style="display:block"><span class="sub" style="font-size:13px">메모</span><p style="margin:6px 0 0;line-height:1.6;font-size:14px;white-space:pre-wrap;word-break:break-word">${esc(L.memo)}</p></div>` : '';
+    return `<div class="list" style="margin-top:10px">${rows.map(([k, v]) => `<div class="item" style="align-items:flex-start;gap:12px"><span class="sub" style="flex:0 0 64px;font-size:13px">${k}</span><span style="flex:1;text-align:right;line-height:1.5">${v}</span></div>`).join('')}${memo}</div>`;
   }
 
   let famCache = null;  // 남편 모드용 공유 요약
@@ -679,13 +681,13 @@
     const rowOf = it => {
       const day = dayOf(it);
       const dd = day ? C.diffDays(t, day) : null;
-      const when = !day ? '' : dd === 0 ? ' · 오늘' : dd > 0 ? ` · ${dd}일 뒤 ${md(day)}` : ` · ${md(day)} 지남`;
+      const when = !day ? careWhenOf(it) : dd === 0 ? '오늘' : dd === 1 ? `내일 · ${md(day)}` : dd > 0 ? `${md(day)} · ${dd}일 뒤` : `${md(day)} 지남`;
       const isDone = done.includes(it.id);
       const det = careDetail(it);
       return `<div class="item" style="align-items:flex-start;gap:10px">
         <label style="display:flex;gap:10px;align-items:flex-start;flex:1;cursor:pointer;min-height:44px">
           <input type="checkbox" data-care-done="${esc(it.id)}" ${isDone ? 'checked' : ''} style="width:22px;height:22px;margin-top:2px;accent-color:var(--accent);flex-shrink:0">
-          <span style="line-height:1.45${isDone ? ';text-decoration:line-through;color:var(--sub)' : ''}">${esc(it.title)}<br><span class="sub" style="font-size:12px">${careWhenOf(it)}${when}</span>${det && !isDone && !(dd < 0) ? `<br><span class="sub" style="font-size:13px;line-height:1.5">${esc(det)}</span>` : ''}</span>
+          <span style="line-height:1.45${isDone ? ';text-decoration:line-through;color:var(--sub)' : ''}">${esc(it.title)}<br><span class="sub" style="font-size:12px${dd != null && dd >= 0 && dd <= 1 ? ';color:var(--accent);font-weight:700' : ''}">${when}</span>${det && !isDone && dd != null && dd >= 0 && dd <= 3 ? `<br><span class="sub" style="font-size:13px;line-height:1.5">${esc(det)}</span>` : ''}</span>
         </label>
         <button type="button" class="iconbtn" data-care-bell="${esc(it.id)}" aria-pressed="${!!it.notify}" aria-label="${esc(it.title)} 알림 ${it.notify ? '끄기' : '켜기'}" style="flex-shrink:0;color:${it.notify ? 'var(--ink)' : 'var(--line)'}">
           <svg aria-hidden="true" viewBox="0 0 24 24" width="20" height="20" fill="${it.notify ? 'currentColor' : 'none'}" stroke="currentColor" stroke-width="2" stroke-linejoin="round"><path d="M6 16V11a6 6 0 0 1 12 0v5l2 2H4z"/><path d="M10 20a2 2 0 0 0 4 0" fill="none"/></svg>
@@ -805,18 +807,19 @@
       </div>
       <div class="week"><span>일</span><span>월</span><span>화</span><span>수</span><span>목</span><span>금</span><span>토</span></div>
       <div class="days">${cells.join('')}</div>
+      ${linked ? `<div class="legend">
+        ${r.scope !== 'period' ? '<span><i class="sw care"></i>배려 기간</span>' : ''}
+        <span><i class="sw pred"></i>생리 예정</span>
+        ${hasFert ? '<span><i class="sw fertile"></i>가임기</span>' : ''}${hasOvul ? '<span><i class="sw ovul"></i>배란 예정일</span>' : ''}
+      </div>
+      ` : ''}
       ${linked ? `<div class="card" style="margin-top:16px">
         <p class="sub">${md(ui.calSel)}${ui.calSel === t ? ' · 오늘' : ''}</p>
         <p class="big">${msg[0]}</p>
         ${msg[1] ? `<p class="sub" style="margin-top:4px">${msg[1]}</p>` : ''}
       </div>` : ''}
       ${linked ? '' : '<div class="card" style="margin-top:14px"><p style="margin:0;font-size:14px;line-height:1.6">아내 폰에서 받은 초대 코드를 설정 → 가족 알림 받기에 입력하면, 이 달력에 배려 기간과 생리 예정일이 표시돼요.</p></div>'}
-      ${linked ? `      <div class="legend">
-        ${r.scope !== 'period' ? '<span><i class="sw care"></i>배려 기간</span>' : ''}
-        <span><i class="sw pred"></i>생리 예정</span>
-        ${hasFert ? '<span><i class="sw fertile"></i>가임기</span>' : ''}${hasOvul ? '<span><i class="sw ovul"></i>배란 예정일</span>' : ''}
-      </div>
-      <p class="note">${who}님이 공유한 예측 날짜예요. 내 기록 달력은 설정 → 남편 모드를 끄면 다시 보여요.</p>` : ''}`;
+      ${linked ? `<p class="note">${who}님이 공유한 예측 날짜예요. 내 기록 달력은 설정 → 남편 모드를 끄면 다시 보여요.</p>` : ''}`;
     document.getElementById('calPrev').onclick = () => { ui.calMonth = C.fmt(new Date(y, m - 2, 1)).slice(0, 7); render(true); };
     document.getElementById('calNext').onclick = () => { ui.calMonth = C.fmt(new Date(y, m, 1)).slice(0, 7); render(true); };
     document.querySelectorAll('[data-d]').forEach(b => b.onclick = () => { if (ui.swiped && Date.now() - ui.swiped < 400) return; ui.calSel = b.dataset.d; render(true); });
@@ -939,6 +942,13 @@
     }).join('')}</div>`;
   }
 
+  // 기록 화면 항목 순서 (설정에서 바꿈)
+  const LOG_SECTIONS = [['sex', '성생활'], ['period', '생리'], ['symptoms', '증상'], ['mood', '기분'], ['body', '피임약·체온·체중'], ['memo', '메모']];
+  function logOrder() {
+    const def = LOG_SECTIONS.map(x => x[0]);
+    const cur = (data.settings.logOrder || []).filter(k => def.includes(k));
+    return cur.concat(def.filter(k => !cur.includes(k)));
+  }
   function renderLog(arg) {
     setTabs('log');
     const t = C.today();
@@ -947,6 +957,23 @@
     const st = C.status(data.periods, data.settings, day);
     const hide = data.settings.hideMode;
     const inP = C.dayType(data.periods, data.settings, day) === 'period';
+    const logSec = {
+      sex: hide ? '' : `<div class="card"><div class="between"><h2>성생활</h2><span class="sub" style="font-size:12px;margin-bottom:10px">가림 모드에서 숨겨져요</span></div>${chips(INTIMACY, L.sex, 'sex')}</div>`,
+      period: `<div class="card"><div class="between"><h2 style="margin:0">생리</h2>
+        <div class="row">${inP
+          ? `<button class="btn soft small" id="pend">이 날 끝</button>${data.periods.some(p => p.start === day) ? '<button class="btn danger small" id="pdel">시작 기록 삭제</button>' : ''}`
+          : '<button class="btn small" id="pst">이 날 시작</button>'}</div></div>
+        <div style="margin-top:12px">${chips(FLOWS, L.flow, 'flow')}</div></div>`,
+      symptoms: `<div class="card"><h2>증상 <span style="font-size:12px;font-weight:400;color:var(--sub)">여러 개 선택</span></h2>${chips(symptomList(), L.symptoms, 'symptoms', true)}</div>`,
+      mood: `<div class="card"><h2>기분</h2>${chips(moodList(), L.mood, 'mood')}</div>`,
+      body: `<div class="card" style="display:flex;flex-direction:column;gap:12px">
+        <label class="switch">피임약 복용<input type="checkbox" id="pill" ${L.pill ? 'checked' : ''}></label>
+        <div class="grid2">
+          <label class="f">기초체온 (°C)<input type="text" inputmode="decimal" id="temp" value="${esc(L.temp)}" placeholder="36.5"></label>
+          <label class="f">체중 (kg)<input type="text" inputmode="decimal" id="wt" value="${esc(L.weight)}" placeholder="–"></label>
+        </div></div>`,
+      memo: `<div class="card"><label class="f">메모<textarea rows="3" id="memo" placeholder="오늘 하루 어땠나요?">${esc(L.memo)}</textarea></label></div>`
+    };
     $out.innerHTML = `
       <div class="logtop">
         <button type="button" class="backbtn" id="goBack">${ARROW_L}<span>돌아가기</span></button>
@@ -960,22 +987,7 @@
         </div>
         ${day < t ? '<button type="button" class="iconbtn" id="nextDay" aria-label="다음 날 기록">' + ARROW_R + '</button>' : '<span style="width:46px"></span>'}
       </div>
-      ${hide ? '' : `<div class="card"><div class="between"><h2>성생활</h2><span class="sub" style="font-size:12px;margin-bottom:10px">가림 모드에서 숨겨져요</span></div>${chips(INTIMACY, L.sex, 'sex')}</div>`}
-      <div class="card"><div class="between"><h2 style="margin:0">생리</h2>
-        <div class="row">${inP
-          ? `<button class="btn soft small" id="pend">이 날 끝</button>${data.periods.some(p => p.start === day) ? '<button class="btn danger small" id="pdel">시작 기록 삭제</button>' : ''}`
-          : '<button class="btn small" id="pst">이 날 시작</button>'}</div></div>
-        <div style="margin-top:12px">${chips(FLOWS, L.flow, 'flow')}</div></div>
-      <div class="card"><h2>증상 <span style="font-size:12px;font-weight:400;color:var(--sub)">여러 개 선택</span></h2>${chips(symptomList(), L.symptoms, 'symptoms', true)}</div>
-      <div class="card"><h2>기분</h2>${chips(moodList(), L.mood, 'mood')}</div>
-      <div class="card" style="display:flex;flex-direction:column;gap:12px">
-        <label class="switch">피임약 복용<input type="checkbox" id="pill" ${L.pill ? 'checked' : ''}></label>
-        <div class="grid2">
-          <label class="f">기초체온 (°C)<input type="text" inputmode="decimal" id="temp" value="${esc(L.temp)}" placeholder="36.5"></label>
-          <label class="f">체중 (kg)<input type="text" inputmode="decimal" id="wt" value="${esc(L.weight)}" placeholder="–"></label>
-        </div>
-        <label class="f">메모<textarea rows="3" id="memo" placeholder="오늘 하루 어땠나요?">${esc(L.memo)}</textarea></label>
-      </div>
+      ${logOrder().map(k => logSec[k] || '').join('')}
       <p class="note" style="text-align:center">바꾸는 즉시 저장돼요</p>`;
     document.querySelectorAll('.chip').forEach(b => b.onclick = () => {
       const k = b.dataset.k, v = b.dataset.v, cur = log(day);
@@ -1039,6 +1051,7 @@
     const ps = C.sortedPeriods(data.periods).reverse();
     const cur = s.theme || 'white';
     const H = isHusband();
+    if (H && famCache === null && sb && user) loadFamily().then(r => { famCache = r; if (route().name === 'settings') redraw(renderSettings); });
     $out.innerHTML = `${BLOSSOM}<h1>설정</h1>
       <div class="card"><h2>앱 시작 화면</h2>
         <div class="chips">${(H ? [['care', '챙기기'], ['calendar', '달력']] : [['home', '요약'], ['calendar', '달력']]).map(([v, l]) => `<button type="button" class="chip" data-start="${v}" aria-pressed="${startScreen() === v}">${l}</button>`).join('')}</div>
@@ -1060,6 +1073,16 @@
         <div class="row"><input type="date" id="pd" max="${C.today()}" aria-label="생리 시작일 추가"><button class="btn small" id="pa">추가</button></div>
         <div class="list" style="margin-top:8px">${ps.slice(0, 24).map((p, i) => `<div class="item" style="flex-wrap:wrap;gap:6px"><span style="flex:1 1 140px">${md(p.start)}${p.end ? ' ~ ' + md(p.end).replace(/^\d+월 /, '') : ' · 진행 중'}${p.excluded ? '<br><span class="sub" style="font-size:12px">이 주기는 통계에서 빠져 있어요</span>' : ''}</span><span class="row" style="gap:6px;flex:0 0 auto">${i > 0 ? `<button class="btn soft small" style="padding:0 12px" data-excl="${p.start}">${p.excluded ? '다시 넣기' : '통계 제외'}</button>` : ''}<button class="btn danger small" style="padding:0 12px" data-del="${p.start}">삭제</button></span></div>`).join('') || '<p class="note">기록이 없어요.</p>'}</div>
         <p class="note">기록이 빠졌거나 특별한 일로 길어진 주기는 "통계 제외"를 누르면 예측에 쓰이지 않아요.</p></div>
+
+      <div class="card" id="logOrderCard"><h2>기록 화면 순서</h2>
+        <p class="note" style="margin-top:0">기록 화면에서 위에 둘 항목을 고르세요. 바로 저장돼요.</p>
+        <div class="list" style="margin-top:8px">${logOrder().map((k, i, arr) => `<div class="item${ui.movedSec === k ? ' moved' : ''}" style="gap:8px">
+          <span style="flex:1"><span class="sub" style="display:inline-block;width:22px">${i + 1}</span>${LOG_SECTIONS.find(x => x[0] === k)[1]}${k === 'sex' && s.hideMode ? ' <span class="sub" style="font-size:12px">(가림 모드라 숨겨져 있어요)</span>' : ''}</span>
+          <button type="button" class="iconbtn" data-up="${k}" aria-label="${LOG_SECTIONS.find(x => x[0] === k)[1]} 위로" ${i === 0 ? 'disabled style="opacity:.25"' : ''}>${ARROW_UP}</button>
+          <button type="button" class="iconbtn" data-down="${k}" aria-label="${LOG_SECTIONS.find(x => x[0] === k)[1]} 아래로" ${i === arr.length - 1 ? 'disabled style="opacity:.25"' : ''}>${ARROW_DOWN}</button>
+        </div>`).join('')}</div>
+        ${(s.logOrder || []).length ? '<div style="margin-top:10px"><button class="btn soft small" id="logOrderReset">기본 순서로 되돌리기</button></div>' : ''}
+      </div>
 
       <div class="card"><h2>기록 항목 추가</h2>
         <p class="note" style="margin-top:0">기본 목록에 없는 증상이나 기분을 직접 추가할 수 있어요.</p>
@@ -1098,13 +1121,14 @@
           <button type="button" class="chip" data-scope="care_fertile" aria-pressed="${shareCfg().scope === 'care_fertile'}">배려 기간 + 가임기·배란 예정일</button>
           <button type="button" class="chip" data-scope="period" aria-pressed="${shareCfg().scope === 'period'}">예정일만</button>
         </div>
-        ${shareCfg().scope === 'care' ? `<label class="switch" style="margin-top:8px">배란 예정일도 알리기 <span class="sub" style="flex:1;margin-left:8px;font-size:12px">배란통 챙김용, 가임기는 빼요</span><input type="checkbox" id="shOv" ${shareCfg().ovul ? 'checked' : ''}></label>` : ''}
+        ${shareCfg().scope === 'care' ? `<label class="switch" style="margin-top:8px"><span>배란 예정일도 알리기<br><span class="sub" style="font-size:12px">배란통이 있을 때 챙겨 받기용 · 가임기는 공유 안 해요</span></span><input type="checkbox" id="shOv" ${shareCfg().ovul ? 'checked' : ''}></label>` : ''}
         <p class="note">가족에게는 이름과 고른 날짜만 보여요. 증상·기분·성생활·메모·실제 기록은 공유되지 않아요.${(shareCfg().scope === 'care_fertile' || shareCfg().ovul) && hideFertile() ? ' 지금은 피임약 모드나 가림 모드가 켜져 있어서 가임기·배란일은 공유되지 않아요.' : ''}</p>
         <div class="row" style="margin-top:10px"><button class="btn soft small" id="mkCode">초대 코드 만들기</button><span id="codeOut" style="font-size:22px;font-weight:700;letter-spacing:3px"></span></div>
         <p class="note" id="codeNote"></p>
         <div class="list" id="viewers" style="margin-top:6px"></div>` : '<p class="note">켜면 연결한 가족에게 배려 기간이나 예정일만 알림으로 가요. 기본은 꺼져 있어요.</p>'}
       </div>`}
       <div class="card"><h2>가족 알림 받기</h2>
+        ${H && famCache && famCache.length ? `<div class="list" style="margin-bottom:10px">${famCache.map(r => `<div class="item"><span>${esc(r.name || '가족')}님과 연결됨</span><button class="btn soft small" data-hleave="${esc(r.owner_id)}">연결 끊기</button></div>`).join('')}</div>` : ''}
         <p class="note" style="margin-top:0">가족이 보여준 6자리 초대 코드를 넣으면 연결돼요.</p>
         <div class="row" style="margin-top:8px"><input type="text" id="codeIn" maxlength="6" placeholder="ABC123" autocapitalize="characters" aria-label="초대 코드" style="text-transform:uppercase;letter-spacing:2px"><button class="btn small" id="redeem">연결</button></div>
       </div>` : ''}
@@ -1114,7 +1138,7 @@
 
       ${sb && user ? `<div class="card"><h2>남편 모드</h2>
         <label class="switch">남편 모드 켜기<input type="checkbox" id="hbOn" ${s.husbandMode ? 'checked' : ''}></label>
-        <p class="note" style="margin-top:0">켜면 내 기록 대신 가족을 챙기는 화면으로 바뀌어요. 챙기기 목록·알림과 가족의 공유 달력(배려 기간·생리 예정일)만 보여요. 가임기·배란 예정일은 상대가 공유를 허락한 경우에만 보여요. ${hasFamily() ? '' : '먼저 위의 "가족 알림 받기"로 연결해 주세요.'}</p></div>` : ''}
+        <p class="note" style="margin-top:0">켜면 내 기록 대신 가족을 챙기는 화면으로 바뀌어요. 챙기기 목록·알림과 가족의 공유 달력(배려 기간·생리 예정일)만 보여요. 배란 예정일은 기본으로 함께 공유되고 상대가 끌 수 있어요. 가임기는 상대가 고른 경우에만 보여요. ${hasFamily() ? '' : '먼저 위의 "가족 알림 받기"로 연결해 주세요.'}</p></div>` : ''}
 
       <p class="note">이 앱의 예측은 평균값에 기반한 추정이며 의료적 판단을 대신하지 않아요. 피임 목적으로 믿고 쓰면 안 되고, 주기가 갑자기 크게 바뀌거나 통증이 심하면 병원 상담을 받아 주세요.</p>`;
     const num = (id, lo, hi, def) => Math.min(hi, Math.max(lo, +document.getElementById(id).value || def));
@@ -1142,6 +1166,23 @@
       if (list.includes(v) || base.includes(v)) return toast('이미 있는 항목이에요.');
       list.push(v); s[key] = list; commit(); redraw(renderSettings); toast('추가했어요. 기록 화면에서 고를 수 있어요.');
     };
+    const moveSec = (k, d) => {
+      const o = logOrder(), i = o.indexOf(k), j = i + d;
+      if (i < 0 || j < 0 || j >= o.length) return;
+      [o[i], o[j]] = [o[j], o[i]];
+      s.logOrder = o; ui.movedSec = k; commit(); redraw(renderSettings);
+      setTimeout(() => { ui.movedSec = null; }, 50);
+      const btn = document.querySelector(`[data-${d < 0 ? 'up' : 'down'}="${k}"]`);
+      if (btn && !btn.disabled) btn.focus(); else { const o2 = document.querySelector(`[data-${d < 0 ? 'down' : 'up'}="${k}"]`); if (o2) o2.focus(); }
+    };
+    document.querySelectorAll('[data-up]').forEach(b => b.onclick = () => moveSec(b.dataset.up, -1));
+    document.querySelectorAll('[data-down]').forEach(b => b.onclick = () => moveSec(b.dataset.down, 1));
+    document.querySelectorAll('[data-hleave]').forEach(b => b.onclick = async () => {
+      if (!confirm('연결을 끊을까요? 더 이상 가족 알림과 공유 달력이 보이지 않아요.')) return;
+      await sb.from('shares').delete().eq('owner_id', b.dataset.hleave).eq('viewer_id', user.id);
+      famCache = null; await refreshFamilyFlag(); await syncReminders(); toast('연결을 끊었어요.'); redraw(renderSettings);
+    });
+    const lor = document.getElementById('logOrderReset'); if (lor) lor.onclick = () => { delete s.logOrder; commit(); redraw(renderSettings); toast('기본 순서로 되돌렸어요.'); };
     $el('addSymBtn').onclick = () => addItem('customSymptoms', 'addSym', SYMPTOMS);
     $el('addMoodBtn').onclick = () => addItem('customMoods', 'addMood', MOODS);
     document.querySelectorAll('[data-rmsym]').forEach(b => b.onclick = () => { s.customSymptoms = (s.customSymptoms || []).filter(x => x !== b.dataset.rmsym); commit(); redraw(renderSettings); });
