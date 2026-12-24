@@ -726,7 +726,17 @@
       const all = Object.assign({}, s.careDone || {}); const arr = (all[key] || []).filter(x => x !== b.dataset.careDone);
       if (b.checked) arr.push(b.dataset.careDone);
       all[key] = arr; Object.keys(all).sort().slice(0, -4).forEach(k => delete all[k]);  // 최근 몇 주기만 보관
-      s.careDone = all; commit(); render(true);
+      s.careDone = all; commit();
+      // 위 목록에서 체크한 항목: 줄이 그어진 뒤 천천히 사라지고 나서 다시 그린다
+      const row = b.closest('.item');
+      if (b.checked && row && !row.closest('#finBox')) {
+        document.querySelectorAll('[data-care-done]').forEach(x => x.disabled = true);
+        const txt = row.querySelector('label > span'); if (txt) { txt.style.transition = 'color .3s'; txt.style.color = 'var(--sub)'; txt.style.textDecoration = 'line-through'; }
+        row.style.maxHeight = row.offsetHeight + 'px'; row.style.overflow = 'hidden';
+        void row.offsetHeight;
+        row.classList.add('leaving');
+        setTimeout(() => render(true), 1100);
+      } else render(true);
     });
     document.querySelectorAll('[data-care-bell]').forEach(b => b.onclick = () => save(careItems().map(x => x.id === b.dataset.careBell ? Object.assign({}, x, { notify: !x.notify }) : x)));
     document.querySelectorAll('[data-care-del]').forEach(b => b.onclick = () => { if (confirm('이 항목을 지울까요?')) save(careItems().filter(x => x.id !== b.dataset.careDel)); });
