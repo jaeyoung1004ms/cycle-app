@@ -155,6 +155,14 @@ html.wide nav.tabs a{width:96px}
 .days.slide-r{animation:slideR .25s ease-out}
 @keyframes movedFlash{from{background:var(--line)}to{background:transparent}}
 .item.moved{animation:movedFlash .6s ease-out}
+.famdot{display:inline-block;width:10px;height:10px;border-radius:5px;margin-right:6px;vertical-align:middle;flex-shrink:0}
+.famtag{display:inline-block;font-size:11px;font-weight:700;line-height:1;padding:3px 6px;margin-right:6px;border-radius:6px;color:var(--fc);box-shadow:inset 0 0 0 1.5px var(--fc);vertical-align:1px}
+.day .fm{position:absolute;left:0;right:0;bottom:3px;display:flex;justify-content:center;gap:3px;pointer-events:none}
+.fm-predicted,.fm-care,.fm-ovulation{display:inline-block;width:7px;height:7px;border-radius:4px;background:var(--fc)}
+.fm-care{background:transparent;box-shadow:inset 0 0 0 1.5px var(--fc)}
+.fm-ovulation{border-radius:1px;width:6px;height:6px;transform:rotate(45deg)}
+.legend .fm-predicted,.legend .fm-care,.legend .fm-ovulation{margin-right:6px;vertical-align:middle}
+.item.famrow svg{flex-shrink:0;opacity:.5}
 .item.leaving{opacity:0;max-height:0!important;padding-top:0;padding-bottom:0;margin:0;border-color:transparent;transition:opacity .5s ease .35s,max-height .35s ease .8s,padding .35s ease .8s,margin .35s ease .8s}
 .sheet-bg{position:fixed;inset:0;background:rgba(0,0,0,.4);z-index:50;opacity:0;transition:opacity .2s}
 .sheet-bg.on{opacity:1}

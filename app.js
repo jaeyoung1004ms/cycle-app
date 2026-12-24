@@ -168,7 +168,12 @@
 
   // ---------- 가족 공유 ----------
   // 공유를 켠 사람만, 이름과 날짜 몇 개만 서버의 공유 공간에 올린다
-  function shareCfg() { return Object.assign({ on: false, scope: 'care', ovul: true }, data.settings.share || {}); }
+  function shareCfg() {
+    const sh = data.settings.share || {};
+    // 이미 공유 중이던 사람(배란 공유가 기본으로 켜져 있던 때)은 켜진 그대로 두고, 새로 켜는 사람은 기본 끔
+    if (sh.on && sh.ovul === undefined) { data.settings.share = Object.assign({}, sh, { ovul: true }); saveLocal(); }
+    return Object.assign({ on: false, scope: 'care', ovul: false }, data.settings.share || {});
+  }
   function buildSummary() {
     const cfg = shareCfg();
     const st = C.status(data.periods, data.settings);
@@ -236,15 +241,21 @@
     const now = new Date();
     if (isHusband()) {
       // 남편 모드: 공유받은 예정일을 기준으로 챙기기 항목 알림 (이 폰 주인만 받음)
-      const items = careItems().filter(x => x.notify);
-      for (const r of famCache || []) {
+      // 같은 날 챙길 일은 사람을 섞어서 알림 하나로
+      const byDay = {};
+      for (const r of famList()) {
+        const items = careItemsFor(r.owner_id).filter(x => x.notify);
         for (const c of (r.cycles || []).slice(0, 3)) {
-          const byDay = {};
-          for (const it of items) { const d = careDay(it, c); if (!d) continue; (byDay[d] = byDay[d] || []).push(it.title); }
-          for (const [d, ts] of Object.entries(byDay)) {
-            out.push({ fire_at: at(d, data.settings.careTime || '19:00'), kind: 'care:' + d, body: `${r.name || '가족'} · ${ts[0]}${ts.length > 1 ? ` 외 ${ts.length - 1}개` : ''}` });
-          }
+          for (const it of items) { const d = careDay(it, c); if (!d) continue; (byDay[d] = byDay[d] || []).push([r.name || '가족', it.title, famRole(r.owner_id) === 'daughter']); }
         }
+      }
+      for (const [d, xs] of Object.entries(byDay)) {
+        const names = [...new Set(xs.map(x => x[0]))];
+        const body = names.length > 1
+          ? `오늘 챙길 일 ${xs.length}개 · ${names.map(n => `${n} ${xs.filter(x => x[0] === n).length}`).join(', ')}`
+          // 딸은 잠금 화면에 내용이 드러나지 않게 개수만
+          : xs[0][2] ? `${names[0]} · 오늘 챙겨 줄 일 ${xs.length}개가 있어요` : `${names[0]} · ${xs[0][1]}${xs.length > 1 ? ` 외 ${xs.length - 1}개` : ''}`;
+        out.push({ fire_at: at(d, data.settings.careTime || '19:00'), kind: 'care:' + d, body });
       }
       return out.filter(x => x.fire_at > now).map(x => ({ user_id: user.id, fire_at: x.fire_at.toISOString(), kind: x.kind, body: x.body }));
     }
@@ -608,8 +619,9 @@
     ['생리 중엔 임신이 안 된다', '가능성은 낮지만 0은 아니에요. 주기가 짧거나 불규칙하면 생길 수 있어요.']
   ];
   const CARE_SRC = '참고: ACOG(미국산부인과학회), NHS(영국 국민보건서비스, 배란통 포함), Mayo Clinic, 질병관리청 국가건강정보포털. 일반 정보이며 진료를 대신하지 않아요.';
-  function careKnowledge(phase) {
-    const tips = phase ? CARE_TIPS.filter(x => x.phase === phase).concat(CARE_TIPS.filter(x => x.phase !== phase)) : CARE_TIPS;
+  function careKnowledge(phase, girl) {
+    const base = girl ? DAUGHTER_TIPS.concat(CARE_TIPS) : CARE_TIPS;
+    const tips = phase ? base.filter(x => x.phase === phase).concat(base.filter(x => x.phase !== phase)) : base;
     const tip = x => `<p style="margin:0 0 4px;font-size:15px;font-weight:700">${x.h}</p><p class="sub" style="margin:0 0 12px;line-height:1.6;font-size:14px">${x.b}</p>`;
     return `<div class="card"><h2>알아두면 좋은 것</h2>
         ${phase ? `<p class="sub" style="margin:-4px 0 10px;font-size:12px">지금 시기(${CARE_PHASES[phase]})에 맞는 것부터 보여요</p>` : ''}
@@ -626,6 +638,114 @@
       <p class="note">${CARE_SRC}</p>`;
   }
   function careDetail(it) { const l = careLib(it.id); return it.detail || (l && l.detail) || ''; }
+  // ── 여러 명 연결 (예: 아내 + 딸) ──
+  // 딸용 기본 챙기기 (offset = 생리 예정일 며칠 전)
+  const DAUGHTER_LIB = [
+    { id: 'd_stock', phase: 'pms', offset: 6, cat: '준비물', notify: true, def: true, title: '생리대 남은 양 확인하기', detail: '딸이 쓰는 크기를 알아 두고, 떨어지기 전에 채워 두세요.' },
+    { id: 'd_pouch', phase: 'pms', offset: 5, cat: '준비물', notify: true, def: true, title: '학교 가방에 생리대 파우치 챙겨 주기', detail: '생리대 몇 개와 여분 속옷, 물티슈를 작은 파우치에 넣어 두면 학교에서 당황하지 않아요.' },
+    { id: 'd_pe', phase: 'pms', offset: 3, cat: '일정', notify: false, def: true, title: '이번 주 체육·수영 수업 확인하기', detail: '생리와 겹치면 어떻게 할지 미리 같이 정해 두면 마음이 편해요.' },
+    { id: 'd_snack', phase: 'pms', offset: 2, cat: '준비물', notify: false, def: true, title: '좋아하는 간식 챙겨 두기', detail: '생리 전엔 단 게 당길 수 있어요. 좋아하는 간식을 슬쩍 두세요.' },
+    { id: 'd_mom', phase: 'pms', offset: 1, cat: '대화', notify: false, title: '엄마와 챙길 일 나누기', detail: '아빠가 챙길 것과 엄마가 챙길 것을 나눠 두면 자연스러워요.' },
+    { id: 'd_heat', phase: 'period_early', offset: 0, cat: '준비물', notify: true, def: true, title: '찜질팩·핫팩 챙겨 주기', detail: '배가 아프다고 하면 따뜻하게 해 주세요. 너무 뜨겁지 않게, 맨살에 오래 대지 않게 해 주세요.' },
+    { id: 'd_drink', phase: 'period_early', offset: 0, cat: '준비물', notify: false, def: true, title: '따뜻한 음료 건네기', detail: '말없이 건네는 따뜻한 차 한 잔이면 충분해요.' },
+    { id: 'd_words', phase: 'period_early', offset: -1, cat: '대화', notify: false, def: true, title: '"아프면 언제든 말해" 한마디', detail: '부끄러워하지 않게, 대수롭지 않게 말해 주는 게 좋아요.' },
+    { id: 'd_sleep', phase: 'period_early', offset: -1, cat: '일정', notify: false, title: '일찍 푹 쉬게 해 주기', detail: '늦게까지 무리하지 않게, 일찍 쉬도록 도와주세요.' },
+    { id: 'd_after', phase: 'after', offset: -6, cat: '대화', notify: false, title: '"이번에도 잘 지나갔네" 말해 주기', detail: '지나간 며칠을 알아봐 주는 한마디예요.' }
+  ];
+  const DAUGHTER_DEFAULT = DAUGHTER_LIB.filter(x => x.def).map(({ id, title, offset, notify }) => ({ id, title, offset, notify }));
+  const DAUGHTER_TIPS = [
+    { phase: 'all', h: '처음 몇 년은 주기가 들쑥날쑥해요', b: '초경 뒤 몇 년은 주기가 21~45일로 들쑥날쑥한 게 흔해요. 예정일이 어긋나도 괜찮아요. 3개월 넘게 없거나 한 달에 두 번 넘게 오면 진료를 받아 보세요.' },
+    { phase: 'all', h: '먼저 묻기보다 편하게 해 주세요', b: '아빠에게 말하기 쑥스러울 수 있어요. 꼬치꼬치 묻기보다 필요한 걸 챙겨 두고, 언제든 말해도 된다는 것만 알려 주세요.' }
+  ];
+  const FAM_COLORS = ['var(--ink)', '#D9457A', '#2F80ED'];
+  // 연결된 사람마다 역할(아내/딸). 새로 연결되면 첫 사람은 아내, 다음부터는 딸로 정하고 설정에서 바꿀 수 있다
+  function famRoles() {
+    const s = data.settings; const roles = Object.assign({}, s.famRoles || {}); let changed = false;
+    for (const r of famCache || []) if (!roles[r.owner_id]) { roles[r.owner_id] = Object.values(roles).includes('partner') ? 'daughter' : 'partner'; changed = true; }
+    if (changed) { s.famRoles = roles; saveLocal(); }
+    return roles;
+  }
+  function famRole(id) { return famRoles()[id] || 'partner'; }
+  function famList() {
+    const R = famRoles();
+    return (famCache || []).slice().sort((a, b) => ((R[a.owner_id] === 'partner' ? 0 : 1) - (R[b.owner_id] === 'partner' ? 0 : 1)) || String(a.name || '').localeCompare(String(b.name || '')));
+  }
+  function famColor(id) { const i = famList().findIndex(r => r.owner_id === id); return FAM_COLORS[(i < 0 ? 0 : i) % FAM_COLORS.length]; }
+  function careItemsFor(id) {
+    if (famRole(id) === 'partner') return careItems();
+    const by = data.settings.careItemsBy || {};
+    return (by[id] && by[id].length) ? by[id] : DAUGHTER_DEFAULT.map(x => Object.assign({}, x));
+  }
+  function setCareItemsFor(id, list) {
+    const s = data.settings;
+    if (famRole(id) === 'partner') s.careItems = list;
+    else s.careItemsBy = Object.assign({}, s.careItemsBy || {}, { [id]: list });
+  }
+  function careLibFor(id) { return famRole(id) === 'partner' ? CARE_LIB : DAUGHTER_LIB; }
+  // 체크 기록 열쇠: 아내는 예전 그대로 주기 시작일, 다른 사람은 "사람|시작일"
+  function careDoneKey(id, start) { return famRole(id) === 'partner' ? start : id + '|' + start; }
+  // 한 사람의 지금 상태
+  function famState(r) {
+    const t = C.today(), c = nextCycleOf(r);
+    let big = '예정 정보를 기다리는 중', sub = '공유가 업데이트되면 바뀌어요', phase = null, short = '기다리는 중';
+    if (c) {
+      const dStart = C.diffDays(t, c.start), careS = c.care_start || c.start;
+      phase = dStart > 7 ? 'after' : carePhase(dStart);
+      if ((r.cycles || []).some(x => x.ovulation && Math.abs(C.diffDays(t, x.ovulation)) <= 1)) phase = 'ovulation';
+      if (c.end && t >= c.start && t <= c.end) { big = '지금 생리 중이에요'; sub = `${md(c.end)}까지 · 따뜻하게 챙겨 주세요`; short = '생리 중'; }
+      else if (t >= careS && t < c.start) { big = '지금 배려 기간이에요'; sub = `생리 예정 ${md(c.start)}`; short = `배려 기간 · 예정 D-${dStart}`; }
+      else { big = `생리 예정 D-${dStart}`; sub = `${md(c.start)}${c.care_start ? ` · 배려 기간 ${md(c.care_start).replace(/ \(.\)$/, '')}부터` : ''}`; short = `생리 예정 D-${dStart}`; }
+      if (phase === 'ovulation' && short.indexOf('생리 중') < 0) short = '배란 예정일 무렵 · ' + short;
+    }
+    return { c, big, sub, phase, short };
+  }
+  // 한 사람의 챙길 일 목록 (날짜 계산 포함)
+  function famTasks(r) {
+    const t = C.today(), c = nextCycleOf(r), id = r.owner_id;
+    const hasOv = (r.cycles || []).some(x => x.ovulation);
+    const ovC = (r.cycles || []).find(x => x.ovulation && x.ovulation >= C.addDays(t, -2)) || null;
+    const key = c ? careDoneKey(id, c.start) : '';
+    const done = ((data.settings.careDone || {})[key]) || (famRole(id) === 'partner' ? [] : []);
+    const items = careItemsFor(id).filter(it => it.base !== 'ov' || hasOv);
+    return {
+      key, hasOv, allItems: careItemsFor(id),
+      tasks: items.map(it => {
+        const day = it.base === 'ov' ? careDay(it, ovC) : careDay(it, c);
+        const dd = day ? C.diffDays(t, day) : null;
+        const isDone = done.includes(it.id);
+        return { it, r, day, dd, isDone, fin: isDone || (dd != null && dd < 0), key };
+      })
+    };
+  }
+  function careDetailOf(it) { const l = careLib(it.id) || DAUGHTER_LIB.find(x => x.id === it.id); return it.detail || (l && l.detail) || ''; }
+  function careRow(x, tag) {
+    const { it, r, day, dd, isDone } = x;
+    const when = !day ? careWhenOf(it) : dd === 0 ? '오늘' : dd === 1 ? `내일 · ${md(day)}` : dd > 0 ? `${md(day)} · ${dd}일 뒤` : `${md(day)} 지남`;
+    const det = careDetailOf(it);
+    const o = esc(r.owner_id);
+    return `<div class="item" style="align-items:flex-start;gap:10px">
+        <label style="display:flex;gap:10px;align-items:flex-start;flex:1;cursor:pointer;min-height:44px">
+          <input type="checkbox" data-care-done="${esc(it.id)}" data-owner="${o}" data-key="${esc(x.key)}" ${isDone ? 'checked' : ''} ${x.key ? '' : 'disabled'} style="width:22px;height:22px;margin-top:2px;accent-color:var(--accent);flex-shrink:0">
+          <span style="line-height:1.45${isDone ? ';text-decoration:line-through;color:var(--sub)' : ''}">${tag ? `<span class="famtag" style="--fc:${famColor(r.owner_id)}">${esc(r.name || '가족')}</span>` : ''}${esc(it.title)}<br><span class="sub" style="font-size:12px${dd != null && dd >= 0 && dd <= 1 ? ';color:var(--accent);font-weight:700' : ''}">${when}</span>${det && !isDone && dd != null && dd >= 0 && dd <= 3 ? `<br><span class="sub" style="font-size:13px;line-height:1.5">${esc(det)}</span>` : ''}</span>
+        </label>
+        <button type="button" class="iconbtn" data-care-bell="${esc(it.id)}" data-owner="${o}" aria-pressed="${!!it.notify}" aria-label="${esc(it.title)} 알림 ${it.notify ? '끄기' : '켜기'}" style="flex-shrink:0;color:${it.notify ? 'var(--ink)' : 'var(--line)'}">
+          <svg aria-hidden="true" viewBox="0 0 24 24" width="20" height="20" fill="${it.notify ? 'currentColor' : 'none'}" stroke="currentColor" stroke-width="2" stroke-linejoin="round"><path d="M6 16V11a6 6 0 0 1 12 0v5l2 2H4z"/><path d="M10 20a2 2 0 0 0 4 0" fill="none"/></svg>
+        </button>
+        <button type="button" class="iconbtn" data-care-del="${esc(it.id)}" data-owner="${o}" aria-label="${esc(it.title)} 지우기" style="flex-shrink:0">✕</button>
+      </div>`;
+  }
+  function famChips(withAll) {
+    const L = famList();
+    if (L.length < 2) return '';
+    return `<div class="chips" style="margin-bottom:10px">${withAll ? `<button type="button" class="chip" data-fam="all" aria-pressed="${ui.famSel === 'all'}">전체</button>` : ''}${L.map(x => `<button type="button" class="chip" data-fam="${esc(x.owner_id)}" aria-pressed="${x.owner_id === ui.famSel}"><i class="famdot" style="background:${famColor(x.owner_id)}"></i>${esc(x.name || '가족')}</button>`).join('')}</div>`;
+  }
+  function famPick() {
+    const L = famList();
+    if (!L.length) return null;
+    if (ui.famSel === 'all' && L.length > 1) return 'all';
+    if (!ui.famSel || !L.find(r => r.owner_id === ui.famSel)) ui.famSel = L.length > 1 ? 'all' : L[0].owner_id;
+    return ui.famSel;
+  }
   function renderCare() {
     setTabs('care');
     const t = C.today();
@@ -638,9 +758,9 @@
       return;
     }
     ensureFamily(() => render(true));
-    const items = careItems().slice().sort((a, b) => b.offset - a.offset);
     if (!famCache.length) {
       // 연결 전: 날짜 없이 시기별 할 일과 지식을 보여 준다
+      const items = careItems().slice().sort((a, b) => b.offset - a.offset);
       const groups = Object.keys(CARE_PHASES).map(ph => {
         const its = items.filter(it => phaseOf(it) === ph);
         if (!its.length) return '';
@@ -655,81 +775,76 @@
       document.getElementById('goFam').onclick = () => { location.hash = '#settings'; render(); setTimeout(() => { const el = document.getElementById('codeIn'); if (el) { el.scrollIntoView({ block: 'center' }); el.focus(); } }, 50); };
       return;
     }
-    if (!ui.famSel || !famCache.find(r => r.owner_id === ui.famSel)) ui.famSel = famCache[0].owner_id;
-    const r = famCache.find(x => x.owner_id === ui.famSel);
-    const who = esc(r.name || '가족');
-    const c = nextCycleOf(r);
-    let big = '예정 정보를 기다리는 중', sub = '공유가 업데이트되면 바뀌어요', phase = null;
-    if (c) {
-      const dStart = C.diffDays(t, c.start);
-      const careS = c.care_start || c.start;
-      phase = dStart > 7 ? 'after' : carePhase(dStart);
-      const ovN = (r.cycles || []).find(x => x.ovulation && Math.abs(C.diffDays(t, x.ovulation)) <= 1);
-      if (ovN) phase = 'ovulation';
-      if (c.end && t >= c.start && t <= c.end) { big = '지금 생리 중이에요'; sub = `${md(c.end)}까지 · 따뜻하게 챙겨 주세요`; }
-      else if (t >= careS && t < c.start) { big = '지금 배려 기간이에요'; sub = `생리 예정 ${md(c.start)}`; }
-      else { big = `생리 예정 D-${dStart}`; sub = `${md(c.start)}${c.care_start ? ` · 배려 기간 ${md(c.care_start).replace(/ \(.\)$/, '')}부터` : ''}`; }
-    }
-    // 이번 주기 체크 상태: careDone[주기 시작일] = [항목 id]
-    const key = c ? c.start : '';
-    const done = ((s.careDone || {})[key]) || [];
-    const hasOv = (r.cycles || []).some(x => x.ovulation);
-    const ovC = (r.cycles || []).find(x => x.ovulation && x.ovulation >= C.addDays(t, -2)) || null;
-    const dayOf = it => it.base === 'ov' ? careDay(it, ovC) : careDay(it, c);
-    const shown = items.filter(it => it.base !== 'ov' || hasOv)
-      .map(it => ({ it, d: dayOf(it) })).sort((a, b) => (a.d || '9') < (b.d || '9') ? -1 : (a.d || '9') > (b.d || '9') ? 1 : 0).map(x => x.it);
-    const rowOf = it => {
-      const day = dayOf(it);
-      const dd = day ? C.diffDays(t, day) : null;
-      const when = !day ? careWhenOf(it) : dd === 0 ? '오늘' : dd === 1 ? `내일 · ${md(day)}` : dd > 0 ? `${md(day)} · ${dd}일 뒤` : `${md(day)} 지남`;
-      const isDone = done.includes(it.id);
-      const det = careDetail(it);
-      return `<div class="item" style="align-items:flex-start;gap:10px">
-        <label style="display:flex;gap:10px;align-items:flex-start;flex:1;cursor:pointer;min-height:44px">
-          <input type="checkbox" data-care-done="${esc(it.id)}" ${isDone ? 'checked' : ''} style="width:22px;height:22px;margin-top:2px;accent-color:var(--accent);flex-shrink:0">
-          <span style="line-height:1.45${isDone ? ';text-decoration:line-through;color:var(--sub)' : ''}">${esc(it.title)}<br><span class="sub" style="font-size:12px${dd != null && dd >= 0 && dd <= 1 ? ';color:var(--accent);font-weight:700' : ''}">${when}</span>${det && !isDone && dd != null && dd >= 0 && dd <= 3 ? `<br><span class="sub" style="font-size:13px;line-height:1.5">${esc(det)}</span>` : ''}</span>
-        </label>
-        <button type="button" class="iconbtn" data-care-bell="${esc(it.id)}" aria-pressed="${!!it.notify}" aria-label="${esc(it.title)} 알림 ${it.notify ? '끄기' : '켜기'}" style="flex-shrink:0;color:${it.notify ? 'var(--ink)' : 'var(--line)'}">
-          <svg aria-hidden="true" viewBox="0 0 24 24" width="20" height="20" fill="${it.notify ? 'currentColor' : 'none'}" stroke="currentColor" stroke-width="2" stroke-linejoin="round"><path d="M6 16V11a6 6 0 0 1 12 0v5l2 2H4z"/><path d="M10 20a2 2 0 0 0 4 0" fill="none"/></svg>
-        </button>
-        <button type="button" class="iconbtn" data-care-del="${esc(it.id)}" aria-label="${esc(it.title)} 지우기" style="flex-shrink:0">✕</button>
-      </div>`;
-    };
-    // 체크했거나 날짜가 지난 일은 아래 접힌 칸으로
-    const isFin = it => done.includes(it.id) || (() => { const d = dayOf(it); return d ? C.diffDays(t, d) < 0 : false; })();
-    const act = shown.filter(it => !isFin(it)), fin = shown.filter(isFin);
-    const list = act.map(rowOf).join('') || '<p class="sub" style="margin:8px 0;font-size:14px">지금 챙길 일은 다 끝났어요.</p>';
-    const finList = fin.map(rowOf).join('');
-    const have = new Set(items.map(x => x.id));
-    const more = CARE_LIB.filter(x => !have.has(x.id));
-    $out.innerHTML = `${BLOSSOM}
-      ${famCache.length > 1 ? `<div class="chips" style="margin-bottom:10px">${famCache.map(x => `<button type="button" class="chip" data-fam="${esc(x.owner_id)}" aria-pressed="${x.owner_id === ui.famSel}">${esc(x.name || '가족')}</button>`).join('')}</div>` : ''}
-      <p class="sub" style="position:relative">${who}님 챙기기</p>
-      <h1>${big}</h1>
-      <p class="sub" style="margin-top:4px">${sub}</p>
-      ${sb && user && !pushOn ? '<div class="card between"><span style="font-size:14px">챙길 날 알림 받기</span><button class="btn soft" id="np">알림 켜기</button></div>' : ''}
-      <div class="card"><h2>이번에 챙길 일</h2>
-        <div class="list">${list}</div>
-        ${fin.length ? `<details style="margin-top:10px"${ui.finOpen ? ' open' : ''} id="finBox"><summary class="sub" style="cursor:pointer;font-size:14px;padding:6px 0">끝난 일 ${fin.length}개 보기</summary><div class="list" style="margin-top:6px;opacity:.75">${finList}</div></details>` : ''}
-        ${!hasOv && items.some(it => it.base === 'ov') ? `<p class="note">배란일 무렵 챙길 일은 ${who}님이 설정 → 가족과 공유에서 "배란 예정일도 알리기"를 켜 두면 날짜에 맞춰 보여요.</p>` : ''}
-        ${more.length ? `<details style="margin-top:12px"><summary class="sub" style="cursor:pointer;font-size:14px;padding:6px 0">추천 목록에서 더 고르기 (${more.length}개)</summary>
-          <div class="list" style="margin-top:8px">${more.map(x => `<div class="item" style="align-items:flex-start;gap:10px"><span style="flex:1;line-height:1.45">${esc(x.title)}<br><span class="sub" style="font-size:12px">${careWhenOf(x)} · ${x.cat}</span></span><button class="btn small soft" data-care-pick="${x.id}" aria-label="${esc(x.title)} 추가">추가</button></div>`).join('')}</div></details>` : ''}
-        <div class="row" style="margin-top:12px;flex-wrap:wrap">
-          <input type="text" id="careNew" maxlength="40" placeholder="직접 추가: 예) 핫팩 사 두기" aria-label="챙길 일 추가" style="flex:1 1 160px">
-          <select id="careOff" aria-label="언제" style="width:auto;flex:0 0 auto">${[7, 5, 3, 2, 1, 0, -1, -2, -4, -7].map(n => `<option value="${n}" ${n === 2 ? 'selected' : ''}>${careWhen(n)}</option>`).join('')}</select>
-          <button class="btn small" id="careAdd">추가</button>
+    const sel = famPick();
+    const people = famList();
+    const ordered = xs => xs.sort((a, b) => (a.day || '9') < (b.day || '9') ? -1 : (a.day || '9') > (b.day || '9') ? 1 : 0);
+    const fbox = fin => fin.length ? `<details style="margin-top:10px"${ui.finOpen ? ' open' : ''} id="finBox"><summary class="sub" style="cursor:pointer;font-size:14px;padding:6px 0">끝난 일 ${fin.length}개 보기</summary><div class="list" style="margin-top:6px;opacity:.75">${fin.map(x => careRow(x, sel === 'all')).join('')}</div></details>` : '';
+    const pushCard = sb && user && !pushOn ? '<div class="card between"><span style="font-size:14px">챙길 날 알림 받기</span><button class="btn soft" id="np">알림 켜기</button></div>' : '';
+    if (sel === 'all') {
+      const all = people.flatMap(r => famTasks(r).tasks);
+      const act = ordered(all.filter(x => !x.fin)), fin = ordered(all.filter(x => x.fin));
+      const today = act.filter(x => x.dd === 0).length;
+      const girl = people.some(r => famRole(r.owner_id) === 'daughter');
+      $out.innerHTML = `${BLOSSOM}${famChips(true)}
+        <p class="sub" style="position:relative">가족 챙기기</p>
+        <h1>${today ? `오늘 챙길 일 ${today}개` : '오늘은 챙길 일이 없어요'}</h1>
+        <div class="card" style="margin-top:12px"><div class="list">${people.map(r => { const st = famState(r); return `<button type="button" class="item famrow" data-fam="${esc(r.owner_id)}" style="width:100%;text-align:left;background:none;border-left:0;border-right:0;border-top:0;color:inherit;font:inherit;cursor:pointer"><span style="display:flex;align-items:center;gap:10px;flex:1"><i class="famdot" style="background:${famColor(r.owner_id)}"></i><span><b style="font-size:15px">${esc(r.name || '가족')}</b><br><span class="sub" style="font-size:13px">${st.short}</span></span></span>${ARROW_R}</button>`; }).join('')}</div></div>
+        ${pushCard}
+        <div class="card"><h2>이번에 챙길 일</h2>
+          <div class="list">${act.filter(x => x.dd == null || x.dd <= 7).map(x => careRow(x, true)).join('') || '<p class="sub" style="margin:8px 0;font-size:14px">일주일 안에 챙길 일은 없어요.</p>'}</div>
+          ${act.some(x => x.dd > 7) ? `<details style="margin-top:10px"${ui.laterOpen ? ' open' : ''} id="laterBox"><summary class="sub" style="cursor:pointer;font-size:14px;padding:6px 0">나중에 할 일 ${act.filter(x => x.dd > 7).length}개 보기</summary><div class="list" style="margin-top:6px">${act.filter(x => x.dd > 7).map(x => careRow(x, true)).join('')}</div></details>` : ''}
+          ${fbox(fin)}
+          <p class="note">이름을 누르면 그 사람의 목록을 고치고 추천 항목을 더할 수 있어요. 같은 날 챙길 일은 알림 하나로 묶어서 보내요.</p>
         </div>
-        <p class="note">종 모양을 누르면 그 항목의 알림을 켜고 끌 수 있어요. 같은 날 챙길 일은 알림 하나로 묶어서, 설정에서 정한 시간(기본 저녁 7시)에 보내요.</p>
-      </div>
-      ${careKnowledge(phase)}`;
+        ${careKnowledge(null, girl)}`;
+    } else {
+      const r = people.find(x => x.owner_id === sel);
+      const id = r.owner_id, who = esc(r.name || '가족'), girl = famRole(id) === 'daughter';
+      const st = famState(r), ft = famTasks(r);
+      const act = ordered(ft.tasks.filter(x => !x.fin)), fin = ordered(ft.tasks.filter(x => x.fin));
+      const have = new Set(ft.allItems.map(x => x.id));
+      const more = careLibFor(id).filter(x => !have.has(x.id));
+      $out.innerHTML = `${BLOSSOM}${famChips(true)}
+        <p class="sub" style="position:relative">${who}님 챙기기</p>
+        <h1>${st.big}</h1>
+        <p class="sub" style="margin-top:4px">${st.sub}</p>
+        ${pushCard}
+        <div class="card"><h2>이번에 챙길 일</h2>
+          <div class="list">${act.map(x => careRow(x, false)).join('') || '<p class="sub" style="margin:8px 0;font-size:14px">지금 챙길 일은 다 끝났어요.</p>'}</div>
+          ${fbox(fin)}
+          ${!ft.hasOv && ft.allItems.some(it => it.base === 'ov') ? `<p class="note">배란일 무렵 챙길 일은 ${who}님이 설정 → 가족과 공유에서 "배란 예정일도 알리기"를 켜 두면 날짜에 맞춰 보여요.</p>` : ''}
+          ${more.length ? `<details style="margin-top:12px"><summary class="sub" style="cursor:pointer;font-size:14px;padding:6px 0">추천 목록에서 더 고르기 (${more.length}개)</summary>
+            <div class="list" style="margin-top:8px">${more.map(x => `<div class="item" style="align-items:flex-start;gap:10px"><span style="flex:1;line-height:1.45">${esc(x.title)}<br><span class="sub" style="font-size:12px">${careWhenOf(x)} · ${x.cat}</span></span><button class="btn small soft" data-care-pick="${x.id}" aria-label="${esc(x.title)} 추가">추가</button></div>`).join('')}</div></details>` : ''}
+          <div class="row" style="margin-top:12px;flex-wrap:wrap">
+            <input type="text" id="careNew" maxlength="40" placeholder="직접 추가: 예) 핫팩 사 두기" aria-label="챙길 일 추가" style="flex:1 1 160px">
+            <select id="careOff" aria-label="언제" style="width:auto;flex:0 0 auto">${[7, 5, 3, 2, 1, 0, -1, -2, -4, -7].map(n => `<option value="${n}" ${n === 2 ? 'selected' : ''}>${careWhen(n)}</option>`).join('')}</select>
+            <button class="btn small" id="careAdd">추가</button>
+          </div>
+          <p class="note">종 모양을 누르면 그 항목의 알림을 켜고 끌 수 있어요. 같은 날 챙길 일은 알림 하나로 묶어서, 설정에서 정한 시간(기본 저녁 7시)에 보내요.</p>
+        </div>
+        ${careKnowledge(st.phase, girl)}`;
+      const lib = careLibFor(id);
+      document.querySelectorAll('[data-care-pick]').forEach(b => b.onclick = () => { const x = lib.find(z => z.id === b.dataset.carePick); setCareItemsFor(id, careItemsFor(id).concat([Object.assign({ id: x.id, title: x.title, offset: x.offset, notify: x.notify }, x.base ? { base: x.base } : {})])); commit(); syncReminders(); render(true); toast('추가했어요.'); });
+      document.getElementById('careAdd').onclick = () => {
+        const v = document.getElementById('careNew').value.trim().slice(0, 40); if (!v) return toast('챙길 일을 입력해 주세요.');
+        setCareItemsFor(id, careItemsFor(id).concat([{ id: 'u' + Date.now().toString(36), title: v, offset: +document.getElementById('careOff').value, notify: true }]));
+        commit(); syncReminders(); render(true); toast('추가했어요.');
+      };
+    }
     const fb = document.getElementById('finBox'); if (fb) fb.ontoggle = () => { ui.finOpen = fb.open; };
-    const save = (list2) => { s.careItems = list2; commit(); syncReminders(); render(true); };
+    const lb = document.getElementById('laterBox'); if (lb) lb.ontoggle = () => { ui.laterOpen = lb.open; };
     const np = document.getElementById('np'); if (np) np.onclick = enablePush;
-    document.querySelectorAll('[data-fam]').forEach(b => b.onclick = () => { ui.famSel = b.dataset.fam; render(true); });
+    document.querySelectorAll('[data-fam]').forEach(b => b.onclick = () => { ui.famSel = b.dataset.fam; ui.finOpen = false; render(true); scrollTo(0, 0); });
+    const saveFor = (id, list) => { setCareItemsFor(id, list); commit(); syncReminders(); render(true); };
     document.querySelectorAll('[data-care-done]').forEach(b => b.onchange = () => {
+      const key = b.dataset.key; if (!key) return;
       const all = Object.assign({}, s.careDone || {}); const arr = (all[key] || []).filter(x => x !== b.dataset.careDone);
       if (b.checked) arr.push(b.dataset.careDone);
-      all[key] = arr; Object.keys(all).sort().slice(0, -4).forEach(k => delete all[k]);  // 최근 몇 주기만 보관
+      all[key] = arr;
+      // 사람마다 최근 몇 주기만 보관
+      const keys = Object.keys(all), groups = {};
+      keys.forEach(k => { const g = k.includes('|') ? k.split('|')[0] : ''; (groups[g] = groups[g] || []).push(k); });
+      Object.values(groups).forEach(ks => ks.sort().slice(0, -4).forEach(k => delete all[k]));
       s.careDone = all; commit();
       // 위 목록에서 체크한 항목: 줄이 그어진 뒤 천천히 사라지고 나서 다시 그린다
       const row = b.closest('.item');
@@ -742,14 +857,8 @@
         setTimeout(() => render(true), 1100);
       } else render(true);
     });
-    document.querySelectorAll('[data-care-bell]').forEach(b => b.onclick = () => save(careItems().map(x => x.id === b.dataset.careBell ? Object.assign({}, x, { notify: !x.notify }) : x)));
-    document.querySelectorAll('[data-care-del]').forEach(b => b.onclick = () => { if (confirm('이 항목을 지울까요?')) save(careItems().filter(x => x.id !== b.dataset.careDel)); });
-    document.querySelectorAll('[data-care-pick]').forEach(b => b.onclick = () => { const x = careLib(b.dataset.carePick); save(careItems().concat([Object.assign({ id: x.id, title: x.title, offset: x.offset, notify: x.notify }, x.base ? { base: x.base } : {})])); toast('추가했어요.'); });
-    document.getElementById('careAdd').onclick = () => {
-      const v = document.getElementById('careNew').value.trim().slice(0, 40); if (!v) return toast('챙길 일을 입력해 주세요.');
-      save(careItems().concat([{ id: 'u' + Date.now().toString(36), title: v, offset: +document.getElementById('careOff').value, notify: true }]));
-      toast('추가했어요.');
-    };
+    document.querySelectorAll('[data-care-bell]').forEach(b => b.onclick = () => { const id = b.dataset.owner; saveFor(id, careItemsFor(id).map(x => x.id === b.dataset.careBell ? Object.assign({}, x, { notify: !x.notify }) : x)); });
+    document.querySelectorAll('[data-care-del]').forEach(b => b.onclick = () => { const id = b.dataset.owner; if (confirm('이 항목을 지울까요?')) saveFor(id, careItemsFor(id).filter(x => x.id !== b.dataset.careDel)); });
   }
   async function loadFamily() {
     if (!sb || !user) return [];
@@ -777,8 +886,10 @@
     // 화면을 그린 뒤 최신 정보를 한 번 더 받아와 달라졌으면 다시 그린다
     loadFamily().then(rows => { if (JSON.stringify(rows) !== JSON.stringify(famCache)) { famCache = rows; render(true); } });
     const linked = famCache.length > 0;
-    if (linked && (!ui.famSel || !famCache.find(r => r.owner_id === ui.famSel))) ui.famSel = famCache[0].owner_id;
-    const r = linked ? famCache.find(x => x.owner_id === ui.famSel) : { cycles: [], scope: 'period', name: '' };
+    const sel = linked ? famPick() : null;
+    const ALL = sel === 'all';
+    const people = famList();
+    const r = linked ? (ALL ? people[0] : people.find(x => x.owner_id === sel)) : { cycles: [], scope: 'period', name: '' };
     if (!ui.calMonth) ui.calMonth = t.slice(0, 7);
     if (!ui.calSel) ui.calSel = t;
     const [y, m] = ui.calMonth.split('-').map(Number);
@@ -788,6 +899,14 @@
     for (let i = 0; i < 42; i++) {
       const d = C.addDays(startDay, i);
       if (i >= 35 && C.parse(d).getMonth() !== m - 1) break;
+      if (ALL) {
+        // 전체: 칸은 칠하지 않고 사람별 색 표시 (● 생리 예정, ○ 배려 기간, ◆ 배란 예정일)
+        const marks = people.map(p => { const ty = famDayType(p, d); return ty === 'none' || ty === 'fertile' ? '' : `<i class="fm-${ty}" style="--fc:${famColor(p.owner_id)}"></i>`; }).join('');
+        const cls = ['day', C.parse(d).getMonth() !== m - 1 ? 'out' : '', d === t ? 'today' : '', d === ui.calSel ? 'sel' : ''].join(' ');
+        const lab = people.map(p => { const ty = famDayType(p, d); return ty === 'none' ? '' : `${p.name || '가족'} ${({ predicted: '생리 예정', care: '배려 기간', ovulation: '배란 예정일', fertile: '가임기' })[ty]}`; }).filter(Boolean).join(', ');
+        cells.push(`<button type="button" class="${cls}" data-d="${d}" aria-label="${md(d)}${lab ? ', ' + esc(lab) : ''}">${C.parse(d).getDate()}${marks ? `<span class="fm" aria-hidden="true">${marks}</span>` : ''}</button>`);
+        continue;
+      }
       const type = famDayType(r, d);
       const cls = ['day', type !== 'none' ? type : '', C.parse(d).getMonth() !== m - 1 && type === 'none' ? 'out' : '', d === t ? 'today' : '', d === ui.calSel ? 'sel' : ''].join(' ');
       cells.push(`<button type="button" class="${cls}" data-d="${d}" aria-label="${md(d)}">${C.parse(d).getDate()}</button>`);
@@ -798,8 +917,8 @@
     const ty = famDayType(r, ui.calSel);
     const msg = { predicted: ['생리 예정', '몸이 힘든 날이에요. 따뜻하게 챙겨 주세요.'], care: ['배려 기간', '생리 전이라 예민하거나 피곤할 수 있어요.'], ovulation: ['배란 예정일', '배란 무렵 아랫배가 아플 수 있어요. 따뜻하게 챙겨 주세요. (예측한 날짜라 실제와 다를 수 있어요)'], fertile: ['가임기', '예측한 기간이라 실제와 다를 수 있어요.'] }[ty] || ['평소', ''];
     $out.innerHTML = `
-      ${famCache.length > 1 ? `<div class="chips" style="margin-bottom:10px">${famCache.map(x => `<button type="button" class="chip" data-fam="${esc(x.owner_id)}" aria-pressed="${x.owner_id === ui.famSel}">${esc(x.name || '가족')}</button>`).join('')}</div>` : ''}
-      ${linked ? `<p class="sub" style="text-align:center">${who}님의 공유 일정</p>` : '<p class="sub" style="text-align:center">아직 연결 전이에요</p>'}
+      ${linked ? famChips(true) : ''}
+      ${linked ? `<p class="sub" style="text-align:center">${ALL ? '가족 공유 일정' : who + '님의 공유 일정'}</p>` : '<p class="sub" style="text-align:center">아직 연결 전이에요</p>'}
       <div class="between">
         <button class="iconbtn" id="calPrev" aria-label="이전 달">${ARROW_L}</button>
         <h1 style="margin:0">${y}년 ${m}월</h1>
@@ -807,19 +926,26 @@
       </div>
       <div class="week"><span>일</span><span>월</span><span>화</span><span>수</span><span>목</span><span>금</span><span>토</span></div>
       <div class="days">${cells.join('')}</div>
-      ${linked ? `<div class="legend">
+      ${ALL ? `<div class="legend">${people.map(p => `<span><i class="famdot" style="background:${famColor(p.owner_id)}"></i>${esc(p.name || '가족')}</span>`).join('')}</div>
+      <div class="legend" style="margin-top:4px"><span><i class="fm-predicted" style="--fc:var(--sub)"></i>생리 예정</span><span><i class="fm-care" style="--fc:var(--sub)"></i>배려 기간</span>${people.some(p => (p.cycles || []).some(c => c.ovulation)) ? '<span><i class="fm-ovulation" style="--fc:var(--sub)"></i>배란 예정일</span>' : ''}</div>
+      <div class="card" style="margin-top:16px">
+        <p class="sub">${md(ui.calSel)}${ui.calSel === t ? ' · 오늘' : ''}</p>
+        <div class="list" style="margin-top:6px">${people.map(p => { const ty = famDayType(p, ui.calSel); const mm = { predicted: '생리 예정', care: '배려 기간', ovulation: '배란 예정일', fertile: '가임기' }[ty] || '평소'; return `<div class="item"><span style="display:flex;align-items:center;gap:8px"><i class="famdot" style="background:${famColor(p.owner_id)}"></i>${esc(p.name || '가족')}</span><b style="font-size:15px">${mm}</b></div>`; }).join('')}</div>
+      </div>
+      <p class="note">공유받은 예측 날짜예요. 이름을 누르면 한 사람씩 자세히 볼 수 있어요.</p>` : ''}
+      ${linked && !ALL ? `<div class="legend">
         ${r.scope !== 'period' ? '<span><i class="sw care"></i>배려 기간</span>' : ''}
         <span><i class="sw pred"></i>생리 예정</span>
         ${hasFert ? '<span><i class="sw fertile"></i>가임기</span>' : ''}${hasOvul ? '<span><i class="sw ovul"></i>배란 예정일</span>' : ''}
       </div>
       ` : ''}
-      ${linked ? `<div class="card" style="margin-top:16px">
+      ${linked && !ALL ? `<div class="card" style="margin-top:16px">
         <p class="sub">${md(ui.calSel)}${ui.calSel === t ? ' · 오늘' : ''}</p>
         <p class="big">${msg[0]}</p>
         ${msg[1] ? `<p class="sub" style="margin-top:4px">${msg[1]}</p>` : ''}
       </div>` : ''}
       ${linked ? '' : '<div class="card" style="margin-top:14px"><p style="margin:0;font-size:14px;line-height:1.6">아내 폰에서 받은 초대 코드를 설정 → 가족 알림 받기에 입력하면, 이 달력에 배려 기간과 생리 예정일이 표시돼요.</p></div>'}
-      ${linked ? `<p class="note">${who}님이 공유한 예측 날짜예요. 내 기록 달력은 설정 → 남편 모드를 끄면 다시 보여요.</p>` : ''}`;
+      ${linked && !ALL ? `<p class="note">${who}님이 공유한 예측 날짜예요. 내 기록 달력은 설정 → 남편 모드를 끄면 다시 보여요.</p>` : ''}`;
     document.getElementById('calPrev').onclick = () => { ui.calMonth = C.fmt(new Date(y, m - 2, 1)).slice(0, 7); render(true); };
     document.getElementById('calNext').onclick = () => { ui.calMonth = C.fmt(new Date(y, m, 1)).slice(0, 7); render(true); };
     document.querySelectorAll('[data-d]').forEach(b => b.onclick = () => { if (ui.swiped && Date.now() - ui.swiped < 400) return; ui.calSel = b.dataset.d; render(true); });
@@ -1128,7 +1254,10 @@
         <div class="list" id="viewers" style="margin-top:6px"></div>` : '<p class="note">켜면 연결한 가족에게 배려 기간이나 예정일만 알림으로 가요. 기본은 꺼져 있어요.</p>'}
       </div>`}
       <div class="card"><h2>가족 알림 받기</h2>
-        ${H && famCache && famCache.length ? `<div class="list" style="margin-bottom:10px">${famCache.map(r => `<div class="item"><span>${esc(r.name || '가족')}님과 연결됨</span><button class="btn soft small" data-hleave="${esc(r.owner_id)}">연결 끊기</button></div>`).join('')}</div>` : ''}
+        ${H && famCache && famCache.length ? `<div class="list" style="margin-bottom:10px">${famList().map(r => `<div class="item" style="flex-wrap:wrap;gap:8px"><span style="flex:1 1 120px;display:flex;align-items:center"><i class="famdot" style="background:${famColor(r.owner_id)}"></i>${esc(r.name || '가족')}님과 연결됨</span>
+          <span class="chips" style="flex:0 0 auto;margin:0" role="group" aria-label="${esc(r.name || '가족')}님은">${[['partner', '아내'], ['daughter', '딸']].map(([k, n]) => `<button type="button" class="chip" style="min-height:36px" data-role="${k}" data-roleof="${esc(r.owner_id)}" aria-pressed="${famRole(r.owner_id) === k}">${n}</button>`).join('')}</span>
+          <button class="btn soft small" data-hleave="${esc(r.owner_id)}">연결 끊기</button></div>`).join('')}</div>
+          <p class="note" style="margin-top:0">아내·딸에 따라 챙기기 기본 목록과 팁이 달라져요.</p>` : ''}
         <p class="note" style="margin-top:0">가족이 보여준 6자리 초대 코드를 넣으면 연결돼요.</p>
         <div class="row" style="margin-top:8px"><input type="text" id="codeIn" maxlength="6" placeholder="ABC123" autocapitalize="characters" aria-label="초대 코드" style="text-transform:uppercase;letter-spacing:2px"><button class="btn small" id="redeem">연결</button></div>
       </div>` : ''}
@@ -1138,7 +1267,7 @@
 
       ${sb && user ? `<div class="card"><h2>남편 모드</h2>
         <label class="switch">남편 모드 켜기<input type="checkbox" id="hbOn" ${s.husbandMode ? 'checked' : ''}></label>
-        <p class="note" style="margin-top:0">켜면 내 기록 대신 가족을 챙기는 화면으로 바뀌어요. 챙기기 목록·알림과 가족의 공유 달력(배려 기간·생리 예정일)만 보여요. 배란 예정일은 기본으로 함께 공유되고 상대가 끌 수 있어요. 가임기는 상대가 고른 경우에만 보여요. ${hasFamily() ? '' : '먼저 위의 "가족 알림 받기"로 연결해 주세요.'}</p></div>` : ''}
+        <p class="note" style="margin-top:0">켜면 내 기록 대신 가족을 챙기는 화면으로 바뀌어요. 챙기기 목록·알림과 가족의 공유 달력(배려 기간·생리 예정일)만 보여요. 배란 예정일과 가임기는 상대가 공유를 켠 경우에만 보여요. ${hasFamily() ? '' : '먼저 위의 "가족 알림 받기"로 연결해 주세요.'}</p></div>` : ''}
 
       <p class="note">이 앱의 예측은 평균값에 기반한 추정이며 의료적 판단을 대신하지 않아요. 피임 목적으로 믿고 쓰면 안 되고, 주기가 갑자기 크게 바뀌거나 통증이 심하면 병원 상담을 받아 주세요.</p>`;
     const num = (id, lo, hi, def) => Math.min(hi, Math.max(lo, +document.getElementById(id).value || def));
@@ -1177,6 +1306,12 @@
     };
     document.querySelectorAll('[data-up]').forEach(b => b.onclick = () => moveSec(b.dataset.up, -1));
     document.querySelectorAll('[data-down]').forEach(b => b.onclick = () => moveSec(b.dataset.down, 1));
+    document.querySelectorAll('[data-roleof]').forEach(b => b.onclick = () => {
+      const roles = famRoles(); roles[b.dataset.roleof] = b.dataset.role;
+      // 아내는 한 명만: 다른 사람을 아내로 바꾸면 기존 아내는 딸로
+      if (b.dataset.role === 'partner') Object.keys(roles).forEach(k => { if (k !== b.dataset.roleof && roles[k] === 'partner') roles[k] = 'daughter'; });
+      s.famRoles = roles; commit(); syncReminders(); redraw(renderSettings);
+    });
     document.querySelectorAll('[data-hleave]').forEach(b => b.onclick = async () => {
       if (!confirm('연결을 끊을까요? 더 이상 가족 알림과 공유 달력이 보이지 않아요.')) return;
       await sb.from('shares').delete().eq('owner_id', b.dataset.hleave).eq('viewer_id', user.id);
@@ -1350,11 +1485,11 @@
     if (!sb || !user || !navigator.onLine) return;
     const k = 'cycle-refresh2:' + user.id, t = C.today();
     try { if (localStorage.getItem(k) === t) return; } catch (e) {}
-    try {
-      if (isHusband()) famCache = await loadFamily();
-      await syncReminders(); await publishSummary();
-      localStorage.setItem(k, t);
-    } catch (e) {}
+    // 하나가 실패해도 다른 하나는 하도록 따로 시도
+    let ok = true;
+    try { await publishSummary(); } catch (e) { ok = false; }
+    try { if (isHusband()) famCache = await loadFamily(); await syncReminders(); } catch (e) { ok = false; }
+    if (ok) try { localStorage.setItem(k, t); } catch (e) {}
   }
   document.addEventListener('visibilitychange', () => { if (document.visibilityState === 'visible' && data) dailyRefresh(); });
   // 인트로: 2초 보여주고 사라짐 (동작 줄이기 설정이면 짧게)

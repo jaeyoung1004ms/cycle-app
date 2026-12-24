@@ -1,5 +1,5 @@
 // 서비스 워커: 오프라인 캐시 + 푸시 알림 표시
-const CACHE = 'cycle-app-v3';
+const CACHE = 'cycle-app-v4';
 const SHELL = ['./', './index.html', './app.js', './cycle.js', './config.js', './manifest.webmanifest', './icons/icon-192.png', './icons/icon-512.png', './vendor/supabase.js'];
 
 self.addEventListener('install', e => {
