@@ -52,3 +52,6 @@ create policy "own reminders" on public.reminders
 
 -- 로그인하지 않은 사용자(anon)는 아무것도 못 하게
 revoke all on public.cycle_data, public.push_subscriptions, public.reminders from anon;
+
+-- 지난 생리 날짜(시작·끝만) 공유용
+alter table public.share_summaries add column if not exists past jsonb not null default '[]'::jsonb;
