@@ -79,11 +79,16 @@ Deno.serve(async (req) => {
         if (d === 3) { kind = 'period_soon'; body = `${who} · 챙겨줄 날이 3일 남았어요`; }
         else if (d === 0) { kind = 'period_day'; body = `${who} · 오늘 챙겨 주세요`; }
       }
-      if (!kind) continue;
-      const { data: ins } = await supabase.from('share_notices')
-        .upsert({ owner_id: sh.owner_id, viewer_id: sh.viewer_id, kind, day }, { onConflict: 'owner_id,viewer_id,kind,day', ignoreDuplicates: true })
-        .select();
-      if (ins && ins.length) sent += await pushTo(sh.viewer_id, { title: '가족 알림', body, kind });
+      const notes: [string, string][] = kind ? [[kind, body]] : [];
+      // 배란 예정일을 공유받은 경우: 전날 알림 (배란통 대비)
+      const ov = ((s.cycles ?? []) as { ovulation?: string }[]).map((c) => c.ovulation).find((o) => o && o >= day);
+      if (ov && daysBetween(day, ov) === 1) notes.push(['ovul_soon', `${who} · 내일이 배란 예정일이에요. 배가 아플 수 있어요`]);
+      for (const [k, b] of notes) {
+        const { data: ins } = await supabase.from('share_notices')
+          .upsert({ owner_id: sh.owner_id, viewer_id: sh.viewer_id, kind: k, day }, { onConflict: 'owner_id,viewer_id,kind,day', ignoreDuplicates: true })
+          .select();
+        if (ins && ins.length) sent += await pushTo(sh.viewer_id, { title: '가족 알림', body: b, kind: k });
+      }
     }
     await supabase.from('share_notices').delete().lt('day', new Date(now.getTime() - 30 * 86400000).toISOString().slice(0, 10));
   }
