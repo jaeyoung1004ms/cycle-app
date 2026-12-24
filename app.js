@@ -674,7 +674,7 @@
     const dayOf = it => it.base === 'ov' ? careDay(it, ovC) : careDay(it, c);
     const shown = items.filter(it => it.base !== 'ov' || hasOv)
       .map(it => ({ it, d: dayOf(it) })).sort((a, b) => (a.d || '9') < (b.d || '9') ? -1 : (a.d || '9') > (b.d || '9') ? 1 : 0).map(x => x.it);
-    const list = shown.map(it => {
+    const rowOf = it => {
       const day = dayOf(it);
       const dd = day ? C.diffDays(t, day) : null;
       const when = !day ? '' : dd === 0 ? ' · 오늘' : dd > 0 ? ` · ${dd}일 뒤 ${md(day)}` : ` · ${md(day)} 지남`;
@@ -690,7 +690,12 @@
         </button>
         <button type="button" class="iconbtn" data-care-del="${esc(it.id)}" aria-label="${esc(it.title)} 지우기" style="flex-shrink:0">✕</button>
       </div>`;
-    }).join('');
+    };
+    // 체크했거나 날짜가 지난 일은 아래 접힌 칸으로
+    const isFin = it => done.includes(it.id) || (() => { const d = dayOf(it); return d ? C.diffDays(t, d) < 0 : false; })();
+    const act = shown.filter(it => !isFin(it)), fin = shown.filter(isFin);
+    const list = act.map(rowOf).join('') || '<p class="sub" style="margin:8px 0;font-size:14px">지금 챙길 일은 다 끝났어요.</p>';
+    const finList = fin.map(rowOf).join('');
     const have = new Set(items.map(x => x.id));
     const more = CARE_LIB.filter(x => !have.has(x.id));
     $out.innerHTML = `${BLOSSOM}
@@ -701,6 +706,7 @@
       ${sb && user && !pushOn ? '<div class="card between"><span style="font-size:14px">챙길 날 알림 받기</span><button class="btn soft" id="np">알림 켜기</button></div>' : ''}
       <div class="card"><h2>이번에 챙길 일</h2>
         <div class="list">${list}</div>
+        ${fin.length ? `<details style="margin-top:10px"${ui.finOpen ? ' open' : ''} id="finBox"><summary class="sub" style="cursor:pointer;font-size:14px;padding:6px 0">끝난 일 ${fin.length}개 보기</summary><div class="list" style="margin-top:6px;opacity:.75">${finList}</div></details>` : ''}
         ${!hasOv && items.some(it => it.base === 'ov') ? `<p class="note">배란일 무렵 챙길 일은 ${who}님이 설정 → 가족과 공유에서 "배란 예정일도 알리기"를 켜 두면 날짜에 맞춰 보여요.</p>` : ''}
         ${more.length ? `<details style="margin-top:12px"><summary class="sub" style="cursor:pointer;font-size:14px;padding:6px 0">추천 목록에서 더 고르기 (${more.length}개)</summary>
           <div class="list" style="margin-top:8px">${more.map(x => `<div class="item" style="align-items:flex-start;gap:10px"><span style="flex:1;line-height:1.45">${esc(x.title)}<br><span class="sub" style="font-size:12px">${careWhenOf(x)} · ${x.cat}</span></span><button class="btn small soft" data-care-pick="${x.id}" aria-label="${esc(x.title)} 추가">추가</button></div>`).join('')}</div></details>` : ''}
@@ -712,6 +718,7 @@
         <p class="note">종 모양을 누르면 그 항목의 알림을 켜고 끌 수 있어요. 같은 날 챙길 일은 알림 하나로 묶어서, 설정에서 정한 시간(기본 저녁 7시)에 보내요.</p>
       </div>
       ${careKnowledge(phase)}`;
+    const fb = document.getElementById('finBox'); if (fb) fb.ontoggle = () => { ui.finOpen = fb.open; };
     const save = (list2) => { s.careItems = list2; commit(); syncReminders(); render(true); };
     const np = document.getElementById('np'); if (np) np.onclick = enablePush;
     document.querySelectorAll('[data-fam]').forEach(b => b.onclick = () => { ui.famSel = b.dataset.fam; render(true); });
@@ -1187,7 +1194,7 @@
         const who = esc(r.name || '가족');
         let big = '–', sub = '아직 예정일 정보가 없어요';
         if (r.scope === 'care' && r.care_start) {
-          const d = C.diffDays(t, r.care_start), e = C.diffDays(t, r.care_end);
+          const d = C.diffDays(t, r.care_start), e = r.care_end ? C.diffDays(t, r.care_end) : -1;
           if (d > 0) { big = `배려 기간 D-${d}`; sub = `${md(r.care_start)} ~ ${md(r.care_end).replace(/^\d+월 /, '')}`; }
           else if (e >= 0) { big = '지금 배려 기간이에요'; sub = `${md(r.care_end)}까지 · 따뜻하게 챙겨 주세요`; }
           else { big = '다음 일정을 기다리는 중'; sub = '새 예측이 올라오면 바뀌어요'; }
