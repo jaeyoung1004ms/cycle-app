@@ -389,6 +389,8 @@
     if (isHusband() && !['care', 'calendar', 'settings'].includes(r.name)) r.name = 'care';
     if (!isHusband() && r.name === 'care') r.name = 'home';
     const name = views[r.name] ? r.name : 'home';
+    // 남편 모드: 달력 탭에 들어올 때마다 오늘 날짜로
+    if (name !== ui.prevView) { if (name === 'calendar' && isHusband()) { ui.calMonth = C.today().slice(0, 7); ui.calSel = C.today(); } ui.prevView = name; }
     if (isWide()) {
       // 태블릿: 왼쪽은 항상 달력, 오른쪽은 고른 화면 (달력 탭이면 고른 날의 기록)
       if (name === 'log' && /^\d{4}-\d{2}-\d{2}$/.test(r.arg || '')) { ui.calSel = r.arg; ui.calMonth = r.arg.slice(0, 7); }
@@ -803,6 +805,11 @@
       </div>
       <div class="week"><span>일</span><span>월</span><span>화</span><span>수</span><span>목</span><span>금</span><span>토</span></div>
       <div class="days">${cells.join('')}</div>
+      ${linked ? `<div class="card" style="margin-top:16px">
+        <p class="sub">${md(ui.calSel)}${ui.calSel === t ? ' · 오늘' : ''}</p>
+        <p class="big">${msg[0]}</p>
+        ${msg[1] ? `<p class="sub" style="margin-top:4px">${msg[1]}</p>` : ''}
+      </div>` : ''}
       ${linked ? '' : '<div class="card" style="margin-top:14px"><p style="margin:0;font-size:14px;line-height:1.6">아내 폰에서 받은 초대 코드를 설정 → 가족 알림 받기에 입력하면, 이 달력에 배려 기간과 생리 예정일이 표시돼요.</p></div>'}
       ${linked ? `      <div class="legend">
         ${r.scope !== 'period' ? '<span><i class="sw care"></i>배려 기간</span>' : ''}
@@ -812,8 +819,7 @@
       <p class="note">${who}님이 공유한 예측 날짜예요. 내 기록 달력은 설정 → 남편 모드를 끄면 다시 보여요.</p>` : ''}`;
     document.getElementById('calPrev').onclick = () => { ui.calMonth = C.fmt(new Date(y, m - 2, 1)).slice(0, 7); render(true); };
     document.getElementById('calNext').onclick = () => { ui.calMonth = C.fmt(new Date(y, m, 1)).slice(0, 7); render(true); };
-    if (ui.calOpen && linked) { ui.calOpen = false; openSheet(`<p class="sub" style="margin:0">${md(ui.calSel)}${ui.calSel === t ? ' · 오늘' : ''}</p><p class="big">${msg[0]}</p>${msg[1] ? `<p class="sub" style="margin-top:4px">${msg[1]}</p>` : ''}`); }
-    document.querySelectorAll('[data-d]').forEach(b => b.onclick = () => { ui.calSel = b.dataset.d; ui.calOpen = true; render(true); });
+    document.querySelectorAll('[data-d]').forEach(b => b.onclick = () => { ui.calSel = b.dataset.d; render(true); });
     document.querySelectorAll('[data-fam]').forEach(b => b.onclick = () => { ui.famSel = b.dataset.fam; render(true); });
   }
 
