@@ -148,11 +148,10 @@ html.wide #paneR{border-left:1px solid var(--cardLine);padding-left:28px;min-hei
 html.wide #paneR .blossom{display:none}
 html.wide #paneL .card .center{display:none}
 html.wide nav.tabs a{width:96px}
-@media (prefers-reduced-motion: reduce){*:not(#splash):not(#splash *):not(.leaving){transition:none !important;animation:none !important}}
+@media (prefers-reduced-motion: reduce){*:not(#splash):not(#splash *):not(.leaving):not(.days){transition:none !important;animation:none !important}}
 @keyframes slideL{from{transform:translateX(30%);opacity:0}to{transform:none;opacity:1}}
 @keyframes slideR{from{transform:translateX(-30%);opacity:0}to{transform:none;opacity:1}}
-.days.slide-l{animation:slideL .25s ease-out}
-.days.slide-r{animation:slideR .25s ease-out}
+.days{will-change:transform;touch-action:pan-y}
 @keyframes movedFlash{from{background:var(--line)}to{background:transparent}}
 .item.moved{animation:movedFlash .6s ease-out}
 .famdot{display:inline-block;width:10px;height:10px;border-radius:5px;margin-right:6px;vertical-align:middle;flex-shrink:0}

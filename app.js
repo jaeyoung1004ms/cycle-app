@@ -948,34 +948,65 @@
       ${linked && !ALL ? `<p class="note">${who}님이 공유한 예측 날짜예요. 내 기록 달력은 설정 → 남편 모드를 끄면 다시 보여요.</p>` : ''}`;
     document.getElementById('calPrev').onclick = () => { ui.calMonth = C.fmt(new Date(y, m - 2, 1)).slice(0, 7); render(true); };
     document.getElementById('calNext').onclick = () => { ui.calMonth = C.fmt(new Date(y, m, 1)).slice(0, 7); render(true); };
-    document.querySelectorAll('[data-d]').forEach(b => b.onclick = () => { if (ui.swiped && Date.now() - ui.swiped < 400) return; ui.calSel = b.dataset.d; render(true); });
+    document.querySelectorAll('[data-d]').forEach(b => b.onclick = () => { if (ui.swiped && Date.now() - ui.swiped < 450) return; ui.calSel = b.dataset.d; render(true); });
     document.querySelectorAll('[data-fam]').forEach(b => b.onclick = () => { ui.famSel = b.dataset.fam; render(true); });
   }
 
-  // 달력을 좌우로 밀어서 달 넘기기 (아내·남편 달력 공용)
+  // 달력을 좌우로 끌어서 달 넘기기 (아내·남편 달력 공용)
+  // 손가락을 따라 달력이 끌려오고, 충분히 밀면 밀려 나가면서 다음 달이 반대쪽에서 들어온다
   (function () {
-    let sx = null, sy = null, st = 0;
+    let sx = null, sy = null, st = 0, lock = null, grid = null, dx = 0;
+    const W = () => (grid && grid.offsetWidth) || 360;
+    const set = (x, ms, ease) => {
+      if (!grid) return;
+      grid.style.transition = ms ? `transform ${ms}ms ${ease || 'ease-out'}, opacity ${ms}ms ${ease || 'ease-out'}` : 'none';
+      grid.style.transform = x ? `translateX(${x}px)` : '';
+      grid.style.opacity = x ? String(Math.max(0.35, 1 - Math.abs(x) / (W() * 1.4))) : '';
+    };
     document.addEventListener('touchstart', e => {
-      const g = e.target.closest && e.target.closest('.days, .dow');
+      const g = e.target.closest && e.target.closest('.days, .week');
       if (!g || e.touches.length !== 1) { sx = null; return; }
-      sx = e.touches[0].clientX; sy = e.touches[0].clientY; st = Date.now();
+      grid = document.querySelector('.days');
+      sx = e.touches[0].clientX; sy = e.touches[0].clientY; st = Date.now(); lock = null; dx = 0;
     }, { passive: true });
-    document.addEventListener('touchend', e => {
+    document.addEventListener('touchmove', e => {
       if (sx == null) return;
-      const dx = e.changedTouches[0].clientX - sx, dy = e.changedTouches[0].clientY - sy;
-      sx = null;
-      if (Math.abs(dx) < 50 || Math.abs(dx) < Math.abs(dy) * 1.5 || Date.now() - st > 800) return;
-      const btn = document.getElementById(dx < 0 ? 'calNext' : 'calPrev');
-      if (!btn) return;
-      ui.swiped = Date.now();   // 손을 뗄 때 날짜가 눌린 것으로 처리되지 않게
+      const mx = e.touches[0].clientX - sx, my = e.touches[0].clientY - sy;
+      if (!lock && (Math.abs(mx) > 8 || Math.abs(my) > 8)) lock = Math.abs(mx) > Math.abs(my) ? 'h' : 'v';
+      if (lock !== 'h') return;
       if (e.cancelable) e.preventDefault();
-      btn.click();
-      const g = document.querySelector('.days');
-      if (g) { g.classList.remove('slide-l', 'slide-r'); void g.offsetWidth; g.classList.add(dx < 0 ? 'slide-l' : 'slide-r'); }
+      // 손가락보다 살짝 덜 따라오게 해서 고무줄 느낌
+      dx = mx * 0.9;
+      set(dx, 0);
     }, { passive: false });
+    const finish = (e) => {
+      if (sx == null) return;
+      sx = null;
+      if (lock !== 'h') { lock = null; return; }
+      lock = null;
+      ui.swiped = Date.now();   // 손을 뗄 때 날짜가 눌린 것으로 처리되지 않게
+      if (e && e.cancelable) e.preventDefault();
+      const fast = Math.abs(dx) > 30 && Math.abs(dx) / Math.max(1, Date.now() - st) > 0.45;
+      if (Math.abs(dx) < W() * 0.22 && !fast) { set(0, 220, 'cubic-bezier(.2,.8,.2,1)'); return; }
+      const dir = dx < 0 ? 1 : -1;   // 1: 다음 달
+      const btn = document.getElementById(dir > 0 ? 'calNext' : 'calPrev');
+      if (!btn) { set(0, 200); return; }
+      set(-dir * W() * 1.05, 170, 'ease-in');
+      setTimeout(() => {
+        btn.click();
+        grid = document.querySelector('.days');
+        if (!grid) return;
+        set(dir * W() * 0.6, 0);
+        void grid.offsetWidth;
+        set(0, 240, 'cubic-bezier(.2,.8,.2,1)');
+        setTimeout(() => { if (grid) { grid.style.transition = ''; grid.style.opacity = ''; } }, 260);
+      }, 170);
+    };
+    document.addEventListener('touchend', finish, { passive: false });
+    document.addEventListener('touchcancel', () => { if (sx != null && lock === 'h') set(0, 200); sx = null; lock = null; });
     // 밀고 난 직후의 날짜 클릭은 무시
     document.addEventListener('click', e => {
-      if (ui.swiped && Date.now() - ui.swiped < 400 && e.target.closest && e.target.closest('[data-d]')) { e.stopPropagation(); e.preventDefault(); }
+      if (ui.swiped && Date.now() - ui.swiped < 450 && e.target.closest && e.target.closest('[data-d]')) { e.stopPropagation(); e.preventDefault(); }
     }, true);
   })();
   // 아래에서 올라오는 창 (달력 날짜 내용 등)
@@ -1054,7 +1085,7 @@
     document.getElementById('calPrev').onclick = () => { const d = new Date(y, m - 2, 1); ui.calMonth = C.fmt(d).slice(0, 7); render(true); };
     document.getElementById('calNext').onclick = () => { const d = new Date(y, m, 1); ui.calMonth = C.fmt(d).slice(0, 7); render(true); };
     document.querySelectorAll('[data-d]').forEach(b => b.onclick = () => {
-      if (ui.swiped && Date.now() - ui.swiped < 400) return;
+      if (ui.swiped && Date.now() - ui.swiped < 450) return;
       ui.calSel = b.dataset.d;
       if (isWide()) { const h = '#log/' + b.dataset.d; if (location.hash === h) render(true); else location.hash = h; }
       else { ui.calOpen = true; renderCalendar(); }
