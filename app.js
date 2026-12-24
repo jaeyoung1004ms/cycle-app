@@ -168,7 +168,7 @@
 
   // ---------- 가족 공유 ----------
   // 공유를 켠 사람만, 이름과 날짜 몇 개만 서버의 공유 공간에 올린다
-  function shareCfg() { return Object.assign({ on: false, scope: 'care' }, data.settings.share || {}); }
+  function shareCfg() { return Object.assign({ on: false, scope: 'care', ovul: true }, data.settings.share || {}); }
   function buildSummary() {
     const cfg = shareCfg();
     const st = C.status(data.periods, data.settings);
@@ -701,7 +701,7 @@
       ${sb && user && !pushOn ? '<div class="card between"><span style="font-size:14px">챙길 날 알림 받기</span><button class="btn soft" id="np">알림 켜기</button></div>' : ''}
       <div class="card"><h2>이번에 챙길 일</h2>
         <div class="list">${list}</div>
-        ${!hasOv && items.some(it => it.base === 'ov') ? `<p class="note">배란일 무렵 챙길 일은 ${who}님이 설정 → 가족과 공유에서 "배란일 무렵도 챙겨 받기"를 켜면 날짜에 맞춰 보여요.</p>` : ''}
+        ${!hasOv && items.some(it => it.base === 'ov') ? `<p class="note">배란일 무렵 챙길 일은 ${who}님이 설정 → 가족과 공유에서 "배란 예정일도 알리기"를 켜 두면 날짜에 맞춰 보여요.</p>` : ''}
         ${more.length ? `<details style="margin-top:12px"><summary class="sub" style="cursor:pointer;font-size:14px;padding:6px 0">추천 목록에서 더 고르기 (${more.length}개)</summary>
           <div class="list" style="margin-top:8px">${more.map(x => `<div class="item" style="align-items:flex-start;gap:10px"><span style="flex:1;line-height:1.45">${esc(x.title)}<br><span class="sub" style="font-size:12px">${careWhenOf(x)} · ${x.cat}</span></span><button class="btn small soft" data-care-pick="${x.id}" aria-label="${esc(x.title)} 추가">추가</button></div>`).join('')}</div></details>` : ''}
         <div class="row" style="margin-top:12px;flex-wrap:wrap">
@@ -1048,7 +1048,7 @@
           <button type="button" class="chip" data-scope="care_fertile" aria-pressed="${shareCfg().scope === 'care_fertile'}">배려 기간 + 가임기·배란 예정일</button>
           <button type="button" class="chip" data-scope="period" aria-pressed="${shareCfg().scope === 'period'}">예정일만</button>
         </div>
-        ${shareCfg().scope === 'care' ? `<label class="switch" style="margin-top:8px">배란일 무렵도 챙겨 받기 <span class="sub" style="flex:1;margin-left:8px;font-size:12px">배란 예정일만 공유, 가임기는 빼요</span><input type="checkbox" id="shOv" ${shareCfg().ovul ? 'checked' : ''}></label>` : ''}
+        ${shareCfg().scope === 'care' ? `<label class="switch" style="margin-top:8px">배란 예정일도 알리기 <span class="sub" style="flex:1;margin-left:8px;font-size:12px">배란통 챙김용, 가임기는 빼요</span><input type="checkbox" id="shOv" ${shareCfg().ovul ? 'checked' : ''}></label>` : ''}
         <p class="note">가족에게는 이름과 고른 날짜만 보여요. 증상·기분·성생활·메모·실제 기록은 공유되지 않아요.${(shareCfg().scope === 'care_fertile' || shareCfg().ovul) && hideFertile() ? ' 지금은 피임약 모드나 가림 모드가 켜져 있어서 가임기·배란일은 공유되지 않아요.' : ''}</p>
         <div class="row" style="margin-top:10px"><button class="btn soft small" id="mkCode">초대 코드 만들기</button><span id="codeOut" style="font-size:22px;font-weight:700;letter-spacing:3px"></span></div>
         <p class="note" id="codeNote"></p>
@@ -1257,7 +1257,7 @@
   // 예측은 날짜가 지나면 달라지므로, 기록을 안 고쳐도 하루 한 번 알림 예약과 가족 공유 요약을 새로 만든다
   async function dailyRefresh() {
     if (!sb || !user || !navigator.onLine) return;
-    const k = 'cycle-refresh:' + user.id, t = C.today();
+    const k = 'cycle-refresh2:' + user.id, t = C.today();
     try { if (localStorage.getItem(k) === t) return; } catch (e) {}
     try {
       if (isHusband()) famCache = await loadFamily();
