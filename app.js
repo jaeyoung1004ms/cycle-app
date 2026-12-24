@@ -177,7 +177,7 @@
   function buildSummary() {
     const cfg = shareCfg();
     const st = C.status(data.periods, data.settings);
-    const row = { owner_id: user.id, name: data.settings.name || '', scope: cfg.scope, next_start: null, care_start: null, care_end: null, updated_at: new Date().toISOString() };
+    const row = { owner_id: user.id, name: data.settings.name || '', scope: cfg.scope, next_start: null, care_start: null, care_end: null, past: [], updated_at: new Date().toISOString() };
     if (!st.hasData) return row;
     row.next_start = st.nextStart;
     const careLike = cfg.scope === 'care' || cfg.scope === 'care_fertile';
@@ -196,6 +196,8 @@
       cyc.push(o);
     }
     row.cycles = cyc;
+    // 지난 생리 날짜: 시작일·끝난 날만 (증상·기분·메모 등은 보내지 않음)
+    row.past = C.sortedPeriods(data.periods).slice(-12).map(p => ({ start: p.start, end: p.end || null }));
     if (careLike) {
       if (st.inPeriod) {
         row.care_start = st.lastStart;
@@ -862,10 +864,15 @@
   }
   async function loadFamily() {
     if (!sb || !user) return [];
-    const { data: rows } = await sb.from('share_summaries').select('owner_id, name, scope, next_start, care_start, care_end, cycles').neq('owner_id', user.id);
+    const { data: rows } = await sb.from('share_summaries').select('owner_id, name, scope, next_start, care_start, care_end, cycles, past').neq('owner_id', user.id);
     return rows || [];
   }
   function famDayType(r, d) {
+    const t = C.today();
+    for (const p of (r.past || [])) {
+      const end = p.end || (p.start <= t ? t : p.start);   // 진행 중이면 오늘까지만 기록으로
+      if (d >= p.start && d <= end) return 'period';
+    }
     for (const c of (r.cycles || [])) {
       if (c.end ? (d >= c.start && d <= c.end) : d === c.start) return 'predicted';
       if (c.care_start && d >= c.care_start && d < c.start) return 'care';
@@ -903,7 +910,7 @@
         // 전체: 칸은 칠하지 않고 사람별 색 표시 (● 생리 예정, ○ 배려 기간, ◆ 배란 예정일)
         const marks = people.map(p => { const ty = famDayType(p, d); return ty === 'none' || ty === 'fertile' ? '' : `<i class="fm-${ty}" style="--fc:${famColor(p.owner_id)}"></i>`; }).join('');
         const cls = ['day', C.parse(d).getMonth() !== m - 1 ? 'out' : '', d === t ? 'today' : '', d === ui.calSel ? 'sel' : ''].join(' ');
-        const lab = people.map(p => { const ty = famDayType(p, d); return ty === 'none' ? '' : `${p.name || '가족'} ${({ predicted: '생리 예정', care: '배려 기간', ovulation: '배란 예정일', fertile: '가임기' })[ty]}`; }).filter(Boolean).join(', ');
+        const lab = people.map(p => { const ty = famDayType(p, d); return ty === 'none' ? '' : `${p.name || '가족'} ${({ period: '생리 기록', predicted: '생리 예정', care: '배려 기간', ovulation: '배란 예정일', fertile: '가임기' })[ty]}`; }).filter(Boolean).join(', ');
         cells.push(`<button type="button" class="${cls}" data-d="${d}" aria-label="${md(d)}${lab ? ', ' + esc(lab) : ''}">${C.parse(d).getDate()}${marks ? `<span class="fm" aria-hidden="true">${marks}</span>` : ''}</button>`);
         continue;
       }
@@ -915,7 +922,7 @@
     const hasFert = (r.cycles || []).some(c => c.fertile_start);
     const who = esc(r.name || '가족');
     const ty = famDayType(r, ui.calSel);
-    const msg = { predicted: ['생리 예정', '몸이 힘든 날이에요. 따뜻하게 챙겨 주세요.'], care: ['배려 기간', '생리 전이라 예민하거나 피곤할 수 있어요.'], ovulation: ['배란 예정일', '배란 무렵 아랫배가 아플 수 있어요. 따뜻하게 챙겨 주세요. (예측한 날짜라 실제와 다를 수 있어요)'], fertile: ['가임기', '예측한 기간이라 실제와 다를 수 있어요.'] }[ty] || ['평소', ''];
+    const msg = { period: ['생리 기록', '기록된 생리 기간이에요.'], predicted: ['생리 예정', '몸이 힘든 날이에요. 따뜻하게 챙겨 주세요.'], care: ['배려 기간', '생리 전이라 예민하거나 피곤할 수 있어요.'], ovulation: ['배란 예정일', '배란 무렵 아랫배가 아플 수 있어요. 따뜻하게 챙겨 주세요. (예측한 날짜라 실제와 다를 수 있어요)'], fertile: ['가임기', '예측한 기간이라 실제와 다를 수 있어요.'] }[ty] || ['평소', ''];
     $out.innerHTML = `
       ${linked ? famChips(true) : ''}
       ${linked ? `<p class="sub" style="text-align:center">${ALL ? '가족 공유 일정' : who + '님의 공유 일정'}</p>` : '<p class="sub" style="text-align:center">아직 연결 전이에요</p>'}
@@ -927,15 +934,15 @@
       <div class="week"><span>일</span><span>월</span><span>화</span><span>수</span><span>목</span><span>금</span><span>토</span></div>
       <div class="days">${cells.join('')}</div>
       ${ALL ? `<div class="legend">${people.map(p => `<span><i class="famdot" style="background:${famColor(p.owner_id)}"></i>${esc(p.name || '가족')}</span>`).join('')}</div>
-      <div class="legend" style="margin-top:4px"><span><i class="fm-predicted" style="--fc:var(--sub)"></i>생리 예정</span><span><i class="fm-care" style="--fc:var(--sub)"></i>배려 기간</span>${people.some(p => (p.cycles || []).some(c => c.ovulation)) ? '<span><i class="fm-ovulation" style="--fc:var(--sub)"></i>배란 예정일</span>' : ''}</div>
+      <div class="legend" style="margin-top:4px">${people.some(p => (p.past || []).length) ? '<span><i class="fm-period" style="--fc:var(--sub)"></i>생리 기록</span>' : ''}<span><i class="fm-predicted" style="--fc:var(--sub)"></i>생리 예정</span><span><i class="fm-care" style="--fc:var(--sub)"></i>배려 기간</span>${people.some(p => (p.cycles || []).some(c => c.ovulation)) ? '<span><i class="fm-ovulation" style="--fc:var(--sub)"></i>배란 예정일</span>' : ''}</div>
       <div class="card" style="margin-top:16px">
         <p class="sub">${md(ui.calSel)}${ui.calSel === t ? ' · 오늘' : ''}</p>
-        <div class="list" style="margin-top:6px">${people.map(p => { const ty = famDayType(p, ui.calSel); const mm = { predicted: '생리 예정', care: '배려 기간', ovulation: '배란 예정일', fertile: '가임기' }[ty] || '평소'; return `<div class="item"><span style="display:flex;align-items:center;gap:8px"><i class="famdot" style="background:${famColor(p.owner_id)}"></i>${esc(p.name || '가족')}</span><b style="font-size:15px">${mm}</b></div>`; }).join('')}</div>
+        <div class="list" style="margin-top:6px">${people.map(p => { const ty = famDayType(p, ui.calSel); const mm = { period: '생리 기록', predicted: '생리 예정', care: '배려 기간', ovulation: '배란 예정일', fertile: '가임기' }[ty] || '평소'; return `<div class="item"><span style="display:flex;align-items:center;gap:8px"><i class="famdot" style="background:${famColor(p.owner_id)}"></i>${esc(p.name || '가족')}</span><b style="font-size:15px">${mm}</b></div>`; }).join('')}</div>
       </div>
-      <p class="note">공유받은 예측 날짜예요. 이름을 누르면 한 사람씩 자세히 볼 수 있어요.</p>` : ''}
+      <p class="note">공유받은 지난 생리 날짜와 예측 날짜예요. 이름을 누르면 한 사람씩 자세히 볼 수 있어요.</p>` : ''}
       ${linked && !ALL ? `<div class="legend">
         ${r.scope !== 'period' ? '<span><i class="sw care"></i>배려 기간</span>' : ''}
-        <span><i class="sw pred"></i>생리 예정</span>
+        ${(r.past || []).length ? '<span><i class="sw period"></i>생리 기록</span>' : ''}<span><i class="sw pred"></i>생리 예정</span>
         ${hasFert ? '<span><i class="sw fertile"></i>가임기</span>' : ''}${hasOvul ? '<span><i class="sw ovul"></i>배란 예정일</span>' : ''}
       </div>
       ` : ''}
@@ -945,7 +952,7 @@
         ${msg[1] ? `<p class="sub" style="margin-top:4px">${msg[1]}</p>` : ''}
       </div>` : ''}
       ${linked ? '' : '<div class="card" style="margin-top:14px"><p style="margin:0;font-size:14px;line-height:1.6">아내 폰에서 받은 초대 코드를 설정 → 가족 알림 받기에 입력하면, 이 달력에 배려 기간과 생리 예정일이 표시돼요.</p></div>'}
-      ${linked && !ALL ? `<p class="note">${who}님이 공유한 예측 날짜예요. 내 기록 달력은 설정 → 남편 모드를 끄면 다시 보여요.</p>` : ''}`;
+      ${linked && !ALL ? `<p class="note">${who}님이 공유한 지난 생리 날짜와 예측 날짜예요. 내 기록 달력은 설정 → 남편 모드를 끄면 다시 보여요.</p>` : ''}`;
     document.getElementById('calPrev').onclick = () => { ui.calMonth = C.fmt(new Date(y, m - 2, 1)).slice(0, 7); render(true); };
     document.getElementById('calNext').onclick = () => { ui.calMonth = C.fmt(new Date(y, m, 1)).slice(0, 7); render(true); };
     document.querySelectorAll('[data-d]').forEach(b => b.onclick = () => { if (ui.swiped && Date.now() - ui.swiped < 450) return; ui.calSel = b.dataset.d; render(true); });
@@ -1279,7 +1286,7 @@
           <button type="button" class="chip" data-scope="period" aria-pressed="${shareCfg().scope === 'period'}">예정일만</button>
         </div>
         ${shareCfg().scope === 'care' ? `<label class="switch" style="margin-top:8px"><span>배란 예정일도 알리기<br><span class="sub" style="font-size:12px">배란통이 있을 때 챙겨 받기용 · 가임기는 공유 안 해요</span></span><input type="checkbox" id="shOv" ${shareCfg().ovul ? 'checked' : ''}></label>` : ''}
-        <p class="note">가족에게는 이름과 고른 날짜만 보여요. 증상·기분·성생활·메모·실제 기록은 공유되지 않아요.${(shareCfg().scope === 'care_fertile' || shareCfg().ovul) && hideFertile() ? ' 지금은 피임약 모드나 가림 모드가 켜져 있어서 가임기·배란일은 공유되지 않아요.' : ''}</p>
+        <p class="note">가족에게는 이름, 고른 예정 날짜, 지난 생리 날짜(시작·끝)만 보여요. 증상·기분·성생활·메모는 공유되지 않아요.${(shareCfg().scope === 'care_fertile' || shareCfg().ovul) && hideFertile() ? ' 지금은 피임약 모드나 가림 모드가 켜져 있어서 가임기·배란일은 공유되지 않아요.' : ''}</p>
         <div class="row" style="margin-top:10px"><button class="btn soft small" id="mkCode">초대 코드 만들기</button><span id="codeOut" style="font-size:22px;font-weight:700;letter-spacing:3px"></span></div>
         <p class="note" id="codeNote"></p>
         <div class="list" id="viewers" style="margin-top:6px"></div>` : '<p class="note">켜면 연결한 가족에게 배려 기간이나 예정일만 알림으로 가요. 기본은 꺼져 있어요.</p>'}
@@ -1514,7 +1521,7 @@
   // 예측은 날짜가 지나면 달라지므로, 기록을 안 고쳐도 하루 한 번 알림 예약과 가족 공유 요약을 새로 만든다
   async function dailyRefresh() {
     if (!sb || !user || !navigator.onLine) return;
-    const k = 'cycle-refresh2:' + user.id, t = C.today();
+    const k = 'cycle-refresh3:' + user.id, t = C.today();
     try { if (localStorage.getItem(k) === t) return; } catch (e) {}
     // 하나가 실패해도 다른 하나는 하도록 따로 시도
     let ok = true;
