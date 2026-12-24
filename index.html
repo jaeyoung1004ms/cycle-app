@@ -149,6 +149,12 @@ html.wide #paneR .blossom{display:none}
 html.wide #paneL .card .center{display:none}
 html.wide nav.tabs a{width:96px}
 @media (prefers-reduced-motion: reduce){*:not(#splash):not(#splash *){transition:none !important;animation:none !important}}
+.sheet-bg{position:fixed;inset:0;background:rgba(0,0,0,.4);z-index:50;opacity:0;transition:opacity .2s}
+.sheet-bg.on{opacity:1}
+.sheet{position:fixed;left:0;right:0;bottom:0;z-index:51;background:var(--card);color:var(--ink);border-radius:20px 20px 0 0;padding:10px 20px calc(20px + env(safe-area-inset-bottom));max-height:80vh;overflow-y:auto;transform:translateY(100%);transition:transform .22s ease-out;max-width:560px;margin:0 auto;box-shadow:0 -4px 20px rgba(0,0,0,.12)}
+.sheet.on{transform:none}
+.sheet .grab{width:40px;height:4px;border-radius:2px;background:var(--line);margin:0 auto 10px}
+@media (prefers-reduced-motion:reduce){.sheet,.sheet-bg{transition:none}}
 </style>
 <script>
   // 화면 폭에 맞춘 배율: 390px 폰 = 1, 작은 폰은 조금 작게, 큰 폰·태블릿은 크게(최대 1.35)

@@ -765,18 +765,38 @@
         <span><i class="sw pred"></i>생리 예정</span>
         ${hasFert ? '<span><i class="sw fertile"></i>가임기</span><span><i class="sw ovul"></i>배란 예정일</span>' : ''}
       </div>
-      <div class="card" style="margin-top:16px">
-        <p class="sub">${md(ui.calSel)}${ui.calSel === t ? ' · 오늘' : ''}</p>
-        <p class="big">${msg[0]}</p>
-        ${msg[1] ? `<p class="sub" style="margin-top:4px">${msg[1]}</p>` : ''}
-      </div>
       <p class="note">${who}님이 공유한 예측 날짜예요. 내 기록 달력은 설정 → 남편 모드를 끄면 다시 보여요.</p>` : ''}`;
     document.getElementById('calPrev').onclick = () => { ui.calMonth = C.fmt(new Date(y, m - 2, 1)).slice(0, 7); render(true); };
     document.getElementById('calNext').onclick = () => { ui.calMonth = C.fmt(new Date(y, m, 1)).slice(0, 7); render(true); };
-    document.querySelectorAll('[data-d]').forEach(b => b.onclick = () => { ui.calSel = b.dataset.d; render(true); });
+    if (ui.calOpen && linked) { ui.calOpen = false; openSheet(`<p class="sub" style="margin:0">${md(ui.calSel)}${ui.calSel === t ? ' · 오늘' : ''}</p><p class="big">${msg[0]}</p>${msg[1] ? `<p class="sub" style="margin-top:4px">${msg[1]}</p>` : ''}`); }
+    document.querySelectorAll('[data-d]').forEach(b => b.onclick = () => { ui.calSel = b.dataset.d; ui.calOpen = true; render(true); });
     document.querySelectorAll('[data-fam]').forEach(b => b.onclick = () => { ui.famSel = b.dataset.fam; render(true); });
   }
 
+  // 아래에서 올라오는 창 (달력 날짜 내용 등)
+  function closeSheet() {
+    const bg = document.querySelector('.sheet-bg'), sh = document.querySelector('.sheet');
+    if (!sh) return;
+    bg.classList.remove('on'); sh.classList.remove('on');
+    document.removeEventListener('keydown', sheetKey);
+    setTimeout(() => { bg.remove(); sh.remove(); }, 230);
+  }
+  function sheetKey(e) { if (e.key === 'Escape') closeSheet(); }
+  function openSheet(html) {
+    document.querySelectorAll('.sheet, .sheet-bg').forEach(x => x.remove());
+    const bg = document.createElement('div'); bg.className = 'sheet-bg';
+    const sh = document.createElement('div'); sh.className = 'sheet'; sh.setAttribute('role', 'dialog'); sh.setAttribute('aria-modal', 'true');
+    sh.innerHTML = `<div class="grab" aria-hidden="true"></div><div class="between"><span></span><button type="button" class="iconbtn" id="sheetX" aria-label="닫기">✕</button></div>${html}`;
+    document.body.append(bg, sh);
+    bg.onclick = closeSheet; sh.querySelector('#sheetX').onclick = closeSheet;
+    sh.querySelectorAll('a[href^="#"]').forEach(a => a.addEventListener('click', closeSheet));
+    // 아래로 쓸어내려도 닫힘
+    let y0 = null;
+    sh.addEventListener('touchstart', e => { y0 = sh.scrollTop <= 0 ? e.touches[0].clientY : null; }, { passive: true });
+    sh.addEventListener('touchend', e => { if (y0 != null && e.changedTouches[0].clientY - y0 > 70) closeSheet(); y0 = null; });
+    document.addEventListener('keydown', sheetKey);
+    requestAnimationFrame(() => { bg.classList.add('on'); sh.classList.add('on'); sh.querySelector('#sheetX').focus(); });
+  }
   function renderCalendar() {
     if (data.settings.husbandMode && sb && user) return renderHusbandCalendar();
     setTabs('calendar');
@@ -818,19 +838,20 @@
         <span><i class="sw pred"></i>예상 생리</span>
         ${hide ? '' : '<span><i class="sw fertile"></i>가임기</span><span><i class="sw ovul"></i>배란 예정일</span>'}
       </div>
-      <div class="card" style="margin-top:16px">
-        <p class="sub">${md(sel)}${sel === t ? ' · 오늘' : ''}</p>
+      <p class="note" style="text-align:center">날짜를 누르면 그날 내용이 보여요</p>`;
+    const sheetHtml = `
+        <p class="sub" style="margin:0">${md(sel)}${sel === t ? ' · 오늘' : ''}</p>
         <p class="big">${info[0]}</p>
         ${info[1] ? `<p class="sub" style="margin-top:4px">${info[1]}</p>` : ''}
         ${dayDetail(sel)}
-        <div class="center" style="justify-content:flex-start;margin-top:12px"><a class="btn soft" style="display:inline-flex;align-items:center;text-decoration:none" href="#log/${sel}">${data.logs[sel] ? '기록 고치기' : '이 날 기록하기'}</a></div>
-      </div>`;
+        <div style="margin-top:16px"><a class="btn wide" style="display:flex;align-items:center;justify-content:center;text-decoration:none" href="#log/${sel}">${data.logs[sel] ? '기록 고치기' : '이 날 기록하기'}</a></div>`;
+    if (ui.calOpen) { ui.calOpen = false; openSheet(sheetHtml); }
     document.getElementById('calPrev').onclick = () => { const d = new Date(y, m - 2, 1); ui.calMonth = C.fmt(d).slice(0, 7); render(true); };
     document.getElementById('calNext').onclick = () => { const d = new Date(y, m, 1); ui.calMonth = C.fmt(d).slice(0, 7); render(true); };
     document.querySelectorAll('[data-d]').forEach(b => b.onclick = () => {
       ui.calSel = b.dataset.d;
       if (isWide()) { const h = '#log/' + b.dataset.d; if (location.hash === h) render(true); else location.hash = h; }
-      else renderCalendar();
+      else { ui.calOpen = true; renderCalendar(); }
     });
   }
 
@@ -1180,7 +1201,7 @@
   }
 
   // ---------- 시작 ----------
-  window.addEventListener('hashchange', () => { navDepth++; render(); });
+  window.addEventListener('hashchange', () => { navDepth++; closeSheet(); render(); });
   window.addEventListener('online', () => { if (sb && user && data) pushRemote(); });
   let wasWide = isWide();
   window.addEventListener('resize', () => { if (isWide() !== wasWide) { wasWide = isWide(); if (data) render(true); } });
